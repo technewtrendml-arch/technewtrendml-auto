@@ -19,7 +19,7 @@ from google.genai import types
 from google.genai._interactions_errors import APIConnectionError, APIStatusError
 from google.oauth2 import service_account
 
-from common import ROOT, WORK_DIR, PipelineError, gemini_keys, run_ffmpeg, setting
+from common import ROOT, WORK_DIR, PipelineError, run_ffmpeg, setting
 
 VOICE = "Puck"  # the signature voice of the anchor; the same in every video
 # Both have a free tier with separate limits of about 10 requests a day.
@@ -83,12 +83,11 @@ def _gemini_audio(client: genai.Client, model: str, text: str) -> bytes:
 
 
 def voice_routes() -> list[tuple[genai.Client, str]]:
-    """Every voice model with the main key, then with the backup key."""
     options = types.HttpOptions(api_version="v1beta",
                                 # The library would otherwise repeat errors for minutes in silence.
                                 retry_options=types.HttpRetryOptions(attempts=1))
-    clients = [genai.Client(api_key=key, http_options=options) for key in gemini_keys()]
-    return [(client, model) for client in clients for model in TTS_MODELS]
+    client = genai.Client(api_key=setting("GEMINI_API_KEY"), http_options=options)
+    return [(client, model) for model in TTS_MODELS]
 
 
 def _gemini_voice(texts: list[str], folder: Path) -> list[Path] | None:
@@ -113,7 +112,7 @@ def _gemini_voice(texts: list[str], folder: Path) -> list[Path] | None:
                     elif error.status_code == 404:
                         break
                     elif error.status_code < 500:
-                        break  # refused; the backup key may still work
+                        break  # refused; another model may still work
                 except (APIConnectionError, PipelineError) as error:
                     problem = error
                 if attempt < 2:

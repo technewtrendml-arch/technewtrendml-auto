@@ -41,12 +41,6 @@ def setting(name: str, required: bool = True) -> str:
     return value
 
 
-def gemini_keys() -> list[str]:
-    """The main key and, when it is set, the backup key."""
-    backup = setting("GEMINI_API_KEY_BACKUP", False)
-    return list(dict.fromkeys([setting("GEMINI_API_KEY"), *([backup] if backup else [])]))
-
-
 def write_json(path: Path, data) -> None:
     """Write through a temporary file so a crash cannot leave half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -279,22 +279,62 @@ class Script(unittest.TestCase):
         headline = "Zeekr 9X, iPhone 17: L4 ടെസ്റ്റ്, 120Hz"
         self.assertEqual(generate_script._check_spoken(headline, facts, "headline", True), headline + ".")
 
-    def test_fact_checker_sends_a_script_back(self):
-        replies = iter(['{"claims": [{"claim": "It is approved", "facts_say": "a vote, not an approval", "wrong": true}]}',
-                        '{"claims": []}'])
-        writer, prompts = generate_script.Writer.__new__(generate_script.Writer), []
-        draft = Reel(names=[], hook="വാർത്ത", highlights=[story(0, 760)], outro="ഫോളോ ചെയ്യൂ", title="Tesla വാർത്ത",
-                     caption="ക്യാപ്ഷൻ?", hashtags="#tech").model_dump_json()
+    def writer(self, *answers):
+        """A writer whose answers are given, and the list of (schema, prompt) it was asked."""
+        writer, asked, left = generate_script.Writer.__new__(generate_script.Writer), [], iter(answers)
 
         def reply(prompt, schema, **_):
-            prompts.append(prompt)
-            return next(replies) if schema is generate_script.Review else draft
+            asked.append((schema.__name__, prompt))
+            answer = next(left)
+            return answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
 
         writer.reply = reply
+        return writer, asked
+
+    def draft(self, **more):
+        return Reel(**{**dict(names=[], hook="വാർത്ത", highlights=[story(0, 760)], outro="ഫോളോ ചെയ്യൂ",
+                              title="Tesla വാർത്ത", caption="ക്യാപ്ഷൻ?", hashtags="#tech"), **more}).model_dump_json()
+
+    def test_only_the_wrong_part_is_written_again(self):
+        wrong = {"claims": [{"claim": "It is approved", "facts_say": "a vote, not an approval", "wrong": True}]}
+        fix = {"changes": [{"part": "hook", "text": "പുതിയ തുടക്കം"}], "names": []}
+        writer, asked = self.writer(self.draft(), wrong, fix, {"claims": []})
         with contextlib.redirect_stdout(io.StringIO()):
-            writer.ask_checked("write", [], Reel, lambda d: build_reel(d, STORIES))
-        self.assertEqual(len(prompts), 4)
-        self.assertIn("not an approval", prompts[2])
+            script = writer.ask_checked("write", [], Reel, lambda d: build_reel(d, STORIES))
+        self.assertEqual([name for name, _ in asked], ["Reel", "Review", "Changes", "Review"])
+        self.assertIn("not an approval", asked[2][1])
+        self.assertEqual(script["sections"][0]["tts_text"], "പുതിയ തുടക്കം.")
+        self.assertTrue(script["sections"][1]["tts_text"].startswith("റോയിട്ടേഴ്സിന്റെ"))
+
+    def test_length_is_corrected_in_one_part(self):
+        short, good = self.draft(highlights=[story(0, 400)]), story(0, 760)["tts_text"]
+        writer, asked = self.writer(short, {"changes": [{"part": "Highlight 0", "text": good}], "names": []})
+        with contextlib.redirect_stdout(io.StringIO()):
+            writer.ask("write", [], Reel, lambda d: build_reel(d, STORIES))
+        self.assertEqual([name for name, _ in asked], ["Reel", "Changes"])
+        self.assertIn('"highlight 0" (', asked[1][1])
+
+    def test_useless_corrections_end_in_a_new_script(self):
+        useless = {"changes": [{"part": "nothing", "text": "x"}], "names": []}
+        writer, asked = self.writer(self.draft(hook="ഹലോ"), useless, "no json", useless, self.draft())
+        with contextlib.redirect_stdout(io.StringIO()):
+            writer.ask("write", [], Reel, lambda d: build_reel(d, STORIES))
+        self.assertEqual([name for name, _ in asked], ["Reel", "Changes", "Changes", "Changes", "Reel"])
+        self.assertIn("no greeting", asked[4][1])
+        # A wrong choice of stories cannot be corrected in a part.
+        writer, asked = self.writer(self.draft(highlights=[story(9, 760)]), self.draft())
+        with contextlib.redirect_stdout(io.StringIO()):
+            writer.ask("write", [], Reel, lambda d: build_reel(d, STORIES))
+        self.assertEqual([name for name, _ in asked], ["Reel", "Reel"])
+
+    def test_bulletin_parts_have_the_names_of_the_checks(self):
+        draft = Bulletin(names=[], intro="a", outro="b", title="c", description="d", tags=[],
+                         stories=[story(i, 100, headline="h", chapter="c") for i in range(3)])
+        answer = generate_script.Changes(changes=[{"part": "headline 2", "text": "new"}],
+                                         names=[{"screen": "BYD", "spoken": "ബി വൈ ഡി"}])
+        result = generate_script.changed(draft, answer)
+        self.assertEqual([s.headline for s in result.stories], ["h", "h", "new"])
+        self.assertEqual((draft.stories[2].headline, result.names[0].screen), ("h", "BYD"))
 
     def test_short_leaves_a_story_that_fails_the_fact_check_twice(self):
         wrong = '{"claims": [{"claim": "It is approved", "facts_say": "only a vote", "wrong": true}]}'
@@ -307,6 +347,10 @@ class Script(unittest.TestCase):
                 if schema is generate_script.Review:
                     return next(replies)
                 prompts.append(prompt)
+                if schema is generate_script.Changes:
+                    next(drafts)
+                    hook = f"വാർത്ത {'അ' * len(prompts)}"
+                    return json.dumps({"changes": [{"part": "hook", "text": hook}], "names": []})
                 return Reel(names=[], hook="വാർത്ത", highlights=[story(next(drafts), 760)], outro="ഫോളോ ചെയ്യൂ",
                             title="Tesla വാർത്ത", caption="ക്യാപ്ഷൻ?", hashtags="#tech").model_dump_json()
 
@@ -337,20 +381,101 @@ class Script(unittest.TestCase):
         built = generate_script.build_breaking(draft, STORIES[0])
         self.assertEqual([s["story"] for s in built["sections"]], [None, 0, 0, 0, 0, None])
 
-    def test_second_key(self):
+    def test_next_model_when_one_is_used_up(self):
         def client(api_key, **_):
             def answer(model, **_):
-                if api_key != "good":
-                    code = 429 if api_key == "used up" else 403
-                    raise generate_script.errors.ClientError(code, {"error": {"message": "no"}})
+                asked.append(model)
+                if api_key == "refused" or len(asked) == 1:
+                    raise generate_script.errors.ClientError(403 if api_key == "refused" else 429,
+                                                             {"error": {"message": "PerDay"}})
                 return SimpleNamespace(text="OK")
             return SimpleNamespace(models=SimpleNamespace(generate_content=answer))
 
-        for key in ("used up", "refused"):
+        for key in ("good", "refused"):
+            asked = []
             with self.subTest(key), mock.patch.object(generate_script.genai, "Client", client), \
-                    mock.patch.dict("os.environ", GEMINI_API_KEY=key, GEMINI_API_KEY_BACKUP="good"), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(generate_script.Writer().reply("x", Reel), "OK")
+                    mock.patch.dict("os.environ", GEMINI_API_KEY=key), contextlib.redirect_stdout(io.StringIO()):
+                writer = generate_script.Writer()
+                if key == "good":
+                    self.assertEqual(writer.reply("x", Reel), "OK")
+                    self.assertNotIn(asked[0], writer.models)
+                else:
+                    self.assertRaises(generate_script.PipelineError, writer.reply, "x", Reel)
+                    self.assertEqual(len(asked), 1)
+
+    def test_gemma_does_the_small_jobs(self):
+        asked = []
+
+        def client(**_):
+            return SimpleNamespace(models=SimpleNamespace(
+                generate_content=lambda model, **_: asked.append(model) or SimpleNamespace(text="OK")))
+
+        with mock.patch.object(generate_script.genai, "Client", client), \
+                mock.patch.dict("os.environ", GEMINI_API_KEY="k", GEMINI_MODEL=""), \
+                contextlib.redirect_stdout(io.StringIO()):
+            writer = generate_script.Writer()
+            writer.reply("x", Reel)
+            writer.reply("x", generate_script.Changes, small=True)
+            self.assertNotIn(generate_script.GEMMA, generate_script.Writer(live=True).models)
+        self.assertEqual(asked, [generate_script.DEFAULT_MODEL, generate_script.GEMMA])
+
+    def test_a_script_waits_for_a_good_model(self):
+        asked = []
+
+        def answer(model, **_):
+            asked.append(model)
+            if "lite" in model or len(asked) > 8:
+                return SimpleNamespace(text="OK")
+            raise generate_script.errors.ServerError(503, {"error": {"message": "busy"}})
+
+        client = SimpleNamespace(models=SimpleNamespace(generate_content=answer))
+        with mock.patch.object(generate_script.genai, "Client", return_value=client), \
+                mock.patch.object(generate_script.time, "sleep"), \
+                mock.patch.dict("os.environ", GEMINI_API_KEY="k", GEMINI_MODEL=""), \
+                contextlib.redirect_stdout(io.StringIO()):
+            generate_script.Writer().reply("x", Reel)
+            self.assertFalse([m for m in asked if "lite" in m])
+            asked.clear()
+            generate_script.Writer().reply("x", generate_script.Choice)  # a list of headlines does not wait
+        self.assertIn("lite", asked[-1])
+
+    def test_a_long_script_loses_a_sentence_without_a_model(self):
+        source = "റോയിട്ടേഴ്സ് പറയുന്നു പുതിയ ഫോൺ വന്നു."
+        plain, leaning = "ക്യാമറ " + "അ" * 190 + ".", "ഇതിന്റെ " + "വ" * 150 + "."
+        text = " ".join([source, "ബാറ്ററി " + "ക" * 300 + ".", plain, "സ്ക്രീൻ " + "മ" * 300 + ".", leaning, "ചിരിക്കാം."])
+        item = {"id": 0, "source_spoken": "റോയിട്ടേഴ്സ്", "tts_text": text}
+        draft = Reel.model_validate_json(self.draft(highlights=[item]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            generate_script.shorten(draft, (780, 900))
+        kept = draft.highlights[0].tts_text
+        self.assertNotIn(plain, kept)
+        for part in (source, "സ്ക്രീൻ", leaning, "ചിരിക്കാം."):
+            self.assertIn(part, kept)
+        before = draft.model_dump_json()
+        generate_script.shorten(draft, (780, 900))
+        self.assertEqual(draft.model_dump_json(), before)
+
+    def test_outside_model_writes_but_never_checks(self):
+        def busy(**_):
+            raise generate_script.errors.ServerError(503, {"error": {"message": "busy"}})
+
+        client = SimpleNamespace(models=SimpleNamespace(generate_content=busy))
+        good = SimpleNamespace(status_code=200, json=lambda: {"choices": [{"message": {"content": 'x {"a": 1} y'}}]})
+        refused = SimpleNamespace(status_code=402)
+        self.assertTrue(generate_script.OPENROUTER_MODEL.endswith(":free"))
+        with mock.patch.object(generate_script.genai, "Client", return_value=client), \
+                mock.patch.object(generate_script.time, "sleep"), \
+                mock.patch.object(generate_script.requests, "post", return_value=good) as post, \
+                mock.patch.dict("os.environ", GEMINI_API_KEY="k", OPENROUTER_API_KEY="o"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(generate_script.Writer().reply("x", Reel), '{"a": 1}')
+            post.reset_mock()
+            self.assertRaises(generate_script.PipelineError, generate_script.Writer().reply, "x",
+                              generate_script.Review, careful=True)
+            post.assert_not_called()
+            post.return_value = refused
+            self.assertRaises(generate_script.PipelineError, generate_script.Writer().reply, "x", Reel)
+            post.assert_called_once()
 
     def test_every_topic_is_covered(self):
         picks = [{"category": c, "facts": "x" * n, "n": i} for i, (c, n) in enumerate(
@@ -490,7 +615,7 @@ class Voice(unittest.TestCase):
                     mock.patch.object(media, "WORK_DIR", folder), \
                     mock.patch.object(media, "cloud_voice", backup), \
                     mock.patch.object(media.time, "sleep"), \
-                    mock.patch.dict("os.environ", GEMINI_API_KEY="k", GEMINI_API_KEY_BACKUP="",
+                    mock.patch.dict("os.environ", GEMINI_API_KEY="k",
                                     TTS_PROVIDER=""), \
                     contextlib.redirect_stdout(io.StringIO()):
                 parts = media.create_voice(self.sections, "bulletin")
