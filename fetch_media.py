@@ -202,6 +202,21 @@ def voice_groups(sections: list[dict], name: str) -> list[list[int]]:
     return [list(range(last + 1))]
 
 
+def record(texts: list[str], folder: Path, gemini_first: bool) -> list[Path]:
+    """Puck of Gemini for the two daily bulletins, Puck of Google Cloud for every other video.
+    If one of them fails, the other one reads the whole video."""
+    if gemini_first:
+        return _gemini_voice(texts, folder) or cloud_voice(texts, folder)
+    try:
+        return cloud_voice(texts, folder)
+    except PipelineError as error:
+        print(f"  {error}")
+        paths = _gemini_voice(texts, folder)
+        if not paths:
+            raise
+        return paths
+
+
 def create_voice(sections: list[dict], name: str, use_cloud: bool = False) -> list[dict]:
     """Record the sections of one video. Every part is an mp3 with its section numbers."""
     folder = WORK_DIR / f"audio_{name}"
@@ -210,7 +225,7 @@ def create_voice(sections: list[dict], name: str, use_cloud: bool = False) -> li
     groups = voice_groups(sections, name)
     texts = [" ".join(sections[i]["tts_text"] for i in group) for group in groups]
     use_cloud = use_cloud or setting("TTS_PROVIDER", False).lower() == "chirp"
-    raw_files = (None if use_cloud else _gemini_voice(texts, folder)) or cloud_voice(texts, folder)
+    raw_files = record(texts, folder, gemini_first=name == "bulletin" and not use_cloud)
     trim = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence="
     parts = []
     for index, (group, raw) in enumerate(zip(groups, raw_files)):

@@ -45,7 +45,8 @@ def open_platforms() -> list[str]:
 
 def voice_for(script: dict, name: str) -> list[dict]:
     """Record one script and bring it to the right length with a small change of speed."""
-    parts = create_voice(script[SCRIPT_KEYS[name]]["sections"], name)
+    parts = create_voice(script[SCRIPT_KEYS[name]]["sections"], name,
+                         use_cloud=bool(script.get("breaking")))
     seconds, spoken = video_seconds(parts, name), sum(part["duration"] for part in parts)
     fixed = seconds - spoken  # music and gaps keep their length
     limits = LENGTHS["breaking" if name == "bulletin" and script.get("breaking") else name]

@@ -589,6 +589,29 @@ def api_error(code):
 class Voice(unittest.TestCase):
     sections = [{"tts_text": word} for word in ("ഒന്ന്", "രണ്ട്", "മൂന്ന്", "നാല്", "അഞ്ച്")]
 
+    def test_gemini_reads_bulletins_and_cloud_the_rest(self):
+        def run(gemini_first, cloud_works=True, gemini_works=True):
+            calls = []
+
+            def voice(name, works, error=None):
+                def read(*_):
+                    calls.append(name)
+                    if not works and error:
+                        raise error
+                    return [name] if works else None
+                return read
+            with mock.patch.object(media, "_gemini_voice", voice("gemini", gemini_works)), \
+                    mock.patch.object(media, "cloud_voice", voice("cloud", cloud_works, media.PipelineError("no"))), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                media.record(["x"], Path("."), gemini_first)
+            return calls
+
+        self.assertEqual(run(True), ["gemini"])
+        self.assertEqual(run(True, gemini_works=False), ["gemini", "cloud"])
+        self.assertEqual(run(False), ["cloud"])
+        self.assertEqual(run(False, cloud_works=False), ["cloud", "gemini"])
+        self.assertRaises(media.PipelineError, run, False, False, False)
+
     def record(self, answers):
         """answers maps a model to an error code, or to None for success."""
         calls = []
