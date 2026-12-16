@@ -1,0 +1,811 @@
+"""Offline checks: python -m unittest"""
+import base64
+import contextlib
+import io
+import json
+import tempfile
+import threading
+import time
+import unittest
+from datetime import datetime, timezone
+from email.utils import formatdate
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
+
+import httpx2
+import numpy as np
+import requests
+from google.genai._interactions_errors import APIStatusError
+from PIL import Image
+
+import auth_youtube
+import fetch_media as media
+import fetch_news
+import generate_script
+import lip_sync
+import live_watchalong as live
+import main as pipeline
+import render_reel as render
+import screen_text
+import soundtrack
+import upload_reel as up
+import upload_youtube as yt
+from fetch_news import parse_feed, same_story
+from generate_script import (Bulletin, Reel, allowed_numbers, build_bulletin, build_reel,
+                             select_stories)
+
+NOW = 1_800_000_000
+
+
+def feed(*items, source="Reuters"):
+    body = "".join(f"<item><title>{t} - {source}</title><link>{u}</link>"
+                   f"<pubDate>{formatdate(NOW - age, usegmt=True)}</pubDate>"
+                   f"<source url='x'>{source}</source></item>" for t, u, age in items)
+    return f"<rss version='2.0'><channel>{body}</channel></rss>".encode()
+
+
+class News(unittest.TestCase):
+    def test_age_limit(self):
+        found = parse_feed(feed(("Alpha one", "a", 43_200), ("Beta two", "b", 43_201),
+                                ("Gamma three", "c", 60)), [], NOW)
+        self.assertEqual({a["title"] for a in found}, {"Gamma three", "Alpha one"})
+
+    def test_posted_story_never_repeats(self):
+        posted = [{"url": "a", "title": "WhatsApp launches username feature in India"}]
+        found = parse_feed(feed(("Other", "a", 5), ("WhatsApp username feature launches", "b", 5),
+                                ("Apple recalls chargers", "c", 5)), posted, NOW)
+        self.assertEqual([a["url"] for a in found], ["c"])
+
+    def test_only_verified_news(self):
+        found = parse_feed(feed(("New phone", "a", 5), source="Some Blog"), [], NOW)
+        self.assertEqual(found, [])
+        for title, topic, rumour in (
+                ("Pixel 12 leaked in new renders", "tech", True), ("Toyota might build it", "cars", True),
+                ("Apple reportedly delays it", "science", True), ("Bank data leaked", "cyber", False),
+                ("Bug could expose servers", "cyber", False),
+                ("Galaxy S27 price leaked", "mobile", False), ("Galaxy S27 price tipped", "mobile", True), ("Tesla launches new car", "cars", False)):
+            with self.subTest(title):
+                self.assertEqual(fetch_news.is_rumour(title, topic), rumour)
+
+    def test_old_science_release_with_a_new_date(self):
+        stamp = time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(NOW - 3600))
+
+        def found(hours):
+            name = time.strftime("%y%m%d%H%M%S", time.gmtime(NOW - (hours + 5) * 3600))
+            link = f"https://www.sciencedaily.com/releases/2026/12/{name}.htm"
+            body = (f"<rss><channel><item><title>New chip works</title><link>{link}</link>"
+                    f"<pubDate>{stamp}</pubDate></item></channel></rss>")
+            return parse_feed(body.encode(), [], NOW, "science", "ScienceDaily")
+
+        self.assertEqual((len(found(3)), len(found(100))), (1, 0))
+
+    def test_history(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(fetch_news, "POSTED_FILE", Path(folder, "h.json")):
+            fetch_news.record_posted([{"url": "https://www.x.com/a/?utm=1", "source": "Reuters",
+                                       "title": "Tesla wins EU vote"}], "youtube", "V")
+            again = feed(("Other words entirely", "https://x.com/a#top", 1), ("New thing", "https://x.com/b", 1))
+            found = parse_feed(again, fetch_news.load_posted(), NOW)
+            self.assertEqual([a["title"] for a in found], ["New thing"])
+            self.assertEqual(fetch_news.recent_titles(), ["Tesla wins EU vote"])
+            self.assertEqual(fetch_news.load_posted()[0]["normalized_title"].split(),
+                             sorted({"tesla", "wins", "eu", "vote"} - fetch_news.STOP_WORDS))
+
+    def test_histories_are_merged(self):
+        one, two, three = ({"platform": "youtube", "media_id": m, "url": m, "posted_at": m} for m in "abc")
+        self.assertEqual(fetch_news.merge_history([one, three], [one, two]), [one, two, three])
+
+    def test_radar_needs_no_ai_for_ordinary_news(self):
+        def article(title, hours=1, unconfirmed=False):
+            return {"title": title, "url": f"https://x.com/{title}", "age_hours": hours,
+                    "readable": True, "unconfirmed": unconfirmed}
+        big = article("Apple unveils iPhone 19")
+        news = [big, article("Apple unveils iPad", 5), article("Best iPhone cases"),
+                article("Garden show launches"), article("Samsung launches Galaxy", 1, True)]
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(fetch_news, "RADAR_FILE", Path(folder, "r.json")):
+            self.assertEqual(fetch_news.radar_candidates(news), [big])
+            fetch_news.remember_judged([big])
+            self.assertEqual(fetch_news.radar_candidates(news), [])
+
+    def test_zoom_is_slow(self):
+        zoom = [render._breath(n / render.FPS, 60, render.REEL_ZOOM) for n in range(60 * render.FPS)]
+        self.assertLess(max(abs(a - b) for a, b in zip(zoom, zoom[1:])), 0.001)
+
+    def test_different_stories(self):
+        self.assertFalse(same_story("Google updates Maps", "Google fixes Chrome security bug"))
+
+
+STORIES = [{"title": f"Story {i}", "url": f"u{i}", "source": f"S{i}", "category": "tech",
+            "subject": "x", "broll": ["x"], "facts": "It has 500,000 users and costs $20 million"}
+           for i in range(4)]
+
+
+def story(number, length, **more):
+    return {"id": number, "source_spoken": "റോയിട്ടേഴ്സ്",
+            "tts_text": spoken(length, "റോയിട്ടേഴ്സിന്റെ വാർത്ത "), **more}
+
+
+def spoken(length, start="വാർത്ത "):
+    return (start + "അ " * length)[:length - 1] + "."
+
+
+class Script(unittest.TestCase):
+    def reel(self, **changes):
+        data = dict(names=[], hook="വാർത്ത 5 ലക്ഷം", highlights=[story(0, 760)],
+                    outro="ഫുൾ ബുള്ളറ്റിൻ കാണൂ", title="Tesla വാർത്ത", caption="ക്യാപ്ഷൻ?", hashtags="#tech tech #ai")
+        return build_reel(Reel(**{**data, **changes}), STORIES)
+
+    def bulletin(self, **changes):
+        data = dict(names=[], intro=spoken(220, "വാർത്ത, ടെക് ന്യൂ ട്രെൻഡ് എംഎൽ "), outro=spoken(220)[:-1] + "?", title="Tesla വാർത്ത", description="വിവരണം",
+                    tags=["tech"], stories=[story(i, 1080, headline="തലക്കെട്ട്", chapter="Tesla")
+                                          for i in range(4)])
+        return build_bulletin(Bulletin(**{**data, **changes}), STORIES)
+
+    def test_valid(self):
+        reel = self.reel()
+        self.assertEqual([s["story"] for s in reel["sections"]], [None, 0, None])
+        self.assertEqual(reel["hashtags"], "#tech #ai")
+        self.assertEqual([s["story"] for s in self.bulletin()["sections"]], [None, 0, 1, 2, 3, None])
+
+    def test_rejections(self):
+        same, silent = [story(1, 380)] * 2, {**story(0, 760), "tts_text": spoken(760)}
+        for bad in ({"highlights": same}, {"highlights": [silent]}, {"hook": "English only"}, {"hook": "ഈ WhatsApp വാർത്ത"},
+                    {"hook": "വില 999"}, {"caption": "വില 999"}, {"hashtags": ""},
+                    {"outro": spoken(900, "ബുള്ളറ്റിൻ ")}, {"outro": "ഫോളോ"}, {"hook": "ഹലോ കൂട്ടുകാരേ"}):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                self.reel(**bad)
+        for bad in ({"stories": []}, {"title": "Tesla വില 999"}, {"intro": "Hello"}, {"title": "Tesla വാ" + "ാ" * 60},
+                    {"title": "Tesla only"}, {"intro": spoken(220, "നമസ്കാരം, ")}, {"intro": spoken(220)}, {"outro": spoken(220)}):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                self.bulletin(**bad)
+
+    def test_numbers(self):
+        numbers = allowed_numbers("500,000 cards, $20 million and three cars, 1.5 billion")
+        for good in ("500000", "5", "2", "3", "150", "20"):  # 5 lakh, 2 crore, three, 150 crore
+            self.assertIn(good, numbers)
+        self.assertNotIn("7", numbers)
+
+    def test_amounts(self):
+        facts = "21.5 billion transactions, 1.6 million shops, .34% of 500,000 cards, 41,500 fires"
+        for good in ("2150 കോടി ഇടപാട്", "16 ലക്ഷം കടകൾ", "0.34 ശതമാനം", "5 ലക്ഷം കാർഡ്", "41,500 തീ",
+                     "ലക്ഷക്കണക്കിന് ആളുകൾ", "കോടിക്കണക്കിന് ആളുകൾ", "ആദ്യ ലക്ഷ്യം"):
+            with self.subTest(good):
+                generate_script._check_spoken(good, facts, "x")
+        for bad in ("ഇരുനൂറ്റി പതിനഞ്ച് കോടി ഇടപാട്", "215 കോടി", "5 കോടി കാർഡ്", "അഞ്ച് ലക്ഷം കാർഡ്",
+                    "പൂജ്യം പോയിന്റ് മൂന്നേ നാല് ശതമാനം", "നാല്പത്തൊന്നായിരത്തി അഞ്ഞൂറ് തീ"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                generate_script._check_spoken(bad, facts, "x")
+
+    def test_screen_and_voice(self):
+        facts = ("Motorola 19 and Motorola Signature 27, Zeekr 9X with L4, iPhone 17 Pro Max, 120Hz, 100W, "
+                 "7000 mAh, 5G, 0-100 km/h, Snapdragon 8, 6.78-inch")
+        names = [generate_script.Name(screen="Zeekr 9X", spoken="സിക്കർ നയൻ എക്സ്"),
+                 generate_script.Name(screen="iPhone 17 Pro Max", spoken="ഐഫോൺ സെവൻറ്റീൻ പ്രോ മാക്സ്"),
+                 generate_script.Name(screen="Motorola Signature 27", spoken="മോട്ടറോള സിഗ്നേച്ചർ ട്വന്റി സെവൻ"),
+                 generate_script.Name(screen="Nokia", spoken="ഫോൺ")]  # not in the facts
+        for written, shown, said in (
+                ("മോട്ടോറോള നയൻറ്റീൻ വന്നു.", "Motorola 19 വന്നു.", "നയൻറ്റീൻ"),
+                ("സിക്കർ നയൻ എക്സിന്റെ ലെവൽ ഫോർ.", "Zeekr 9X-ന്റെ L4.", "നയൻ എക്സിന്റെ ലെവൽ ഫോർ"),
+                ("ഐഫോൺ സെവൻറ്റീൻ പ്രോ മാക്സിൽ 120 ഹെർട്സ്.", "iPhone 17 Pro Max-ൽ 120Hz.", "വൺ ട്വന്റി ഹെർട്സ്"),
+                ("മോട്ടറോള സിഗ്നേച്ചർ ട്വന്റി സെവനും ഫോൺ.", "Motorola Signature 27-ഉം ഫോൺ.", "ട്വന്റി സെവനും"),
+                ("100 വാട്ട്, 7000 എംഎഎച്ച്, ഫൈവ് ജി.", "100W, 7000mAh, 5G.", "ഹൺഡ്രഡ് വാട്ട്, സെവൻ തൗസൻഡ്"),
+                ("0 ടു 100 കിലോമീറ്റർ പെർ അവർ.", "0–100 km/h.", "സീറോ ടു ഹൺഡ്രഡ്"),
+                ("സിക്സ് പോയിന്റ് സെവൻ എയ്റ്റ് ഇഞ്ച്.", "6.78 ഇഞ്ച്.", "സിക്സ് പോയിന്റ് സെവൻ എയ്റ്റ്"),
+                ("ഏഴായിരം എംഎഎച്ച് ബാറ്ററി.", "7000mAh ബാറ്ററി.", "സെവൻ തൗസൻഡ് എംഎഎച്ച്"),
+                ("ടു-സ്റ്റെപ്പ് വെരിഫിക്കേഷൻ, പ്ലസ് വൺ.", "ടു-സ്റ്റെപ്പ് വെരിഫിക്കേഷൻ, പ്ലസ് വൺ.", "ടു-സ്റ്റെപ്പ്")):
+            with self.subTest(written):
+                section = generate_script._section(0, written, facts, "x", names)
+                self.assertEqual(section["display_text"], shown)
+                self.assertIn(said, section["tts_text"])
+                self.assertNotRegex(section["tts_text"], "[A-Za-z]")
+
+    def test_captions_wait_for_the_voice(self):
+        said = screen_text.spoken_pieces(["iPhone 17", "ഡിസ്പ്ലേ നല്ലതാണ്."], "ഐഫോൺ സെവൻറ്റീൻ ഡിസ്പ്ലേ നല്ലതാണ്.")
+        self.assertEqual(said, ["ഐഫോൺ സെവൻറ്റീൻ", "ഡിസ്പ്ലേ നല്ലതാണ്."])
+
+    def test_source_with_an_article(self):
+        generate_script._check_source("ദ രജിസ്റ്ററിന്റെ റിപ്പോർട്ട്", "ദ രജിസ്റ്റർ", "x")
+        with self.assertRaises(ValueError):
+            generate_script._check_source("ദ വാർത്ത", "ദ രജിസ്റ്റർ", "x")
+
+    def test_leak_must_be_called_a_leak(self):
+        leak = [{**STORIES[0], "unconfirmed": True}]
+        draft = Reel(names=[], hook="വാർത്ത", highlights=[story(0, 760)], outro="ബുള്ളറ്റിൻ", title="Pixel വാർത്ത",
+                     caption="ക്യാപ്ഷൻ?", hashtags="#tech")
+        with self.assertRaisesRegex(ValueError, "leak"):
+            build_reel(draft, leak)
+        draft.highlights[0].tts_text = "സ്ഥിരീകരിച്ചിട്ടില്ല " + draft.highlights[0].tts_text
+        build_reel(draft, leak)
+
+    def test_numbers_are_spoken_in_english(self):
+        facts = ("The Signature 27, iPhone 17 Pro Max, Galaxy S26 Ultra, Zeekr 9X, L4, 5G, Nothing Phone 3a, "
+                 "Snapdragon 8 Elite, 120Hz, 100W, 200MP, 16GB RAM, 1TB, 7,000mAh, 6.78 inches, 0 to 100 km/h, "
+                 "June 15, 2026, 699 dollars, 4 cameras")
+        for written, spoken in {
+                "സിക്കർ ഒമ്പത് എക്സ്": "സിക്കർ നയൻ എക്സ്", "എൽ4 കാർ": "ലെവൽ ഫോർ കാർ",
+                "ഐഫോൺ പതിനേഴ് പ്രോ മാക്സ്": "ഐഫോൺ സെവൻറ്റീൻ പ്രോ മാക്സ്",
+                "ഗാലക്സി എസ്26 അൾട്രാ": "ഗാലക്സി എസ് ട്വന്റി സിക്സ് അൾട്രാ", "5 ജി": "ഫൈവ് ജി",
+                "സിഗ്നേച്ചർ ഇരുപത്തിയേഴ് എത്തി": "സിഗ്നേച്ചർ ട്വന്റി സെവൻ എത്തി",
+                "സിഗ്നേച്ചർ 27 എത്തി": "സിഗ്നേച്ചർ ട്വന്റി സെവൻ എത്തി", "ഫോൺ 3 എ": "ഫോൺ ത്രീ എ",
+                "നൂറ്റിയിരുപത് ഹെർട്സ്": "വൺ ട്വന്റി ഹെർട്സ്", "120 ഹെർട്സ്": "വൺ ട്വന്റി ഹെർട്സ്",
+                "100 വാട്ട്": "ഹൺഡ്രഡ് വാട്ട്", "200 മെഗാപിക്സലിന്റെ": "ടു ഹൺഡ്രഡ് മെഗാപിക്സലിന്റെ",
+                "16 ജിബി റാം, 1 ടിബി": "സിക്സ്റ്റീൻ ജിബി റാം, വൺ ടിബി",
+                "7,000 എംഎഎച്ച്": "സെവൻ തൗസൻഡ് എംഎഎച്ച്",
+                "6.78 ഇഞ്ച്": "സിക്സ് പോയിന്റ് സെവൻ എയ്റ്റ് ഇഞ്ച്",
+                "0 മുതൽ 100 കിലോമീറ്റർ": "സീറോ ടു ഹൺഡ്രഡ് കിലോമീറ്റർ പെർ അവർ",
+                "ജൂൺ 15-ന് 2026-ൽ 699 ഡോളർ": "ജൂൺ 15-ന് 2026-ൽ 699 ഡോളർ",
+                "ഇന്ന് നാല് വാർത്തകൾ, രണ്ട് ദിവസം, 4 ക്യാമറ": "ഇന്ന് നാല് വാർത്തകൾ, രണ്ട് ദിവസം, 4 ക്യാമറ"}.items():
+            result = generate_script._check_spoken(written, facts, "text")
+            self.assertEqual(result, spoken + ".")
+            self.assertEqual(generate_script._check_spoken(result, facts, "text"), result)
+        for wrong in ("144 ഹെർട്സ്", "വൺ ഫോർട്ടി ഫോർ ഹെർട്സ്", "Zeekr വന്നു"):  # not in the facts, or not Malayalam
+            with self.assertRaises(ValueError):
+                generate_script._check_spoken(wrong, facts, "text")
+        headline = "Zeekr 9X, iPhone 17: L4 ടെസ്റ്റ്, 120Hz"
+        self.assertEqual(generate_script._check_spoken(headline, facts, "headline", True), headline + ".")
+
+    def test_fact_checker_sends_a_script_back(self):
+        replies = iter(['{"claims": [{"claim": "It is approved", "facts_say": "a vote, not an approval", "wrong": true}]}',
+                        '{"claims": []}'])
+        writer, prompts = generate_script.Writer.__new__(generate_script.Writer), []
+        draft = Reel(names=[], hook="വാർത്ത", highlights=[story(0, 760)], outro="ബുള്ളറ്റിൻ", title="Tesla വാർത്ത",
+                     caption="ക്യാപ്ഷൻ?", hashtags="#tech").model_dump_json()
+
+        def reply(prompt, schema, **_):
+            prompts.append(prompt)
+            return next(replies) if schema is generate_script.Review else draft
+
+        writer.reply = reply
+        with contextlib.redirect_stdout(io.StringIO()):
+            writer.ask_checked("write", [], Reel, lambda d: build_reel(d, STORIES))
+        self.assertEqual(len(prompts), 4)
+        self.assertIn("not an approval", prompts[2])
+
+    def test_breaking_tells_one_story(self):
+        parts = [story(i, 930, headline="തലക്കെട്ട്", chapter="Tesla") for i in range(4)]
+        parts[2]["tts_text"] = spoken(930)  # only the first part must name the source
+        draft = Bulletin(names=[], intro=spoken(220), outro=spoken(220)[:-1] + "?", title="Tesla വാർത്ത", description="വിവരണം",
+                         tags=["tech"], stories=parts)
+        built = generate_script.build_breaking(draft, STORIES[0])
+        self.assertEqual([s["story"] for s in built["sections"]], [None, 0, 0, 0, 0, None])
+
+    def test_second_key(self):
+        def client(api_key, **_):
+            def answer(model, **_):
+                if api_key != "good":
+                    code = 429 if api_key == "used up" else 403
+                    raise generate_script.errors.ClientError(code, {"error": {"message": "no"}})
+                return SimpleNamespace(text="OK")
+            return SimpleNamespace(models=SimpleNamespace(generate_content=answer))
+
+        for key in ("used up", "refused"):
+            with self.subTest(key), mock.patch.object(generate_script.genai, "Client", client), \
+                    mock.patch.dict("os.environ", GEMINI_API_KEY=key, GEMINI_API_KEY_BACKUP="good"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(generate_script.Writer().reply("x", Reel), "OK")
+
+    def test_every_topic_is_covered(self):
+        picks = [{"category": c, "facts": "x" * n, "n": i} for i, (c, n) in enumerate(
+            [("cars", 900)] * 4 + [("tech", 900), ("cyber", 9), ("cyber", 900), ("science", 900)])]
+        self.assertEqual([p["n"] for p in select_stories(picks)], [0, 4, 6, 7])
+        self.assertEqual([p["n"] for p in select_stories(picks[:5])], [0, 1, 4])
+
+
+class FakeMeta(BaseHTTPRequestHandler):
+    statuses, publish_code, log = [], 200, []
+
+    def log_message(self, *args):
+        pass
+
+    def _handle(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        path = self.path.split("?")[0]
+        self.log.append((self.command, path, dict(self.headers), body))
+        code, answer = 200, {}
+        if path == "/up/C1":
+            answer = {"success": True}
+        elif path == "/g/U1/media":
+            answer = {"id": "C1"}
+        elif path == "/g/C1":
+            answer = {"status_code": self.statuses.pop(0)}
+        elif path == "/g/U1/media_publish":
+            code = self.publish_code
+            answer = {"id": "M1"} if code == 200 else {"error": {"message": "Oops", "code": 2}}
+        elif path == "/g/M1":
+            answer = {"permalink": "https://example.test/reel/1"}
+        data = json.dumps(answer).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = _handle
+
+
+class Upload(unittest.TestCase):
+    script = {"stories": [{"url": "n", "title": "t", "source": "Src"}, {"url": "m", "title": "x",
+                                                                        "source": "Unused"}],
+              "ig_script": {"sections": [{"story": None}, {"story": 0}], "caption": "ക്യാപ്ഷൻ",
+                       "hashtags": "#ടെക്", "credits": ["Clip by A, CC BY"]}}
+
+    def run_upload(self, statuses, publish_code=200, dry_run=False):
+        FakeMeta.statuses, FakeMeta.publish_code, FakeMeta.log = statuses, publish_code, []
+        server = HTTPServer(("127.0.0.1", 0), FakeMeta)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        out = io.StringIO()
+        try:
+            with mock.patch.multiple(up, GRAPH_URL=base + "/g", UPLOAD_URL=base + "/up",
+                                     STATUS_WAIT=0, REEL_FILE=self.reel), \
+                    mock.patch.object(fetch_news, "POSTED_FILE", self.posted), \
+                    mock.patch.dict("os.environ", IG_USER_ID="U1", IG_ACCESS_TOKEN="TOKEN"), \
+                    contextlib.redirect_stdout(out):
+                up.upload_reel(self.script, dry_run)
+        finally:
+            server.shutdown()
+            server.server_close()
+        return out.getvalue()
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.reel, self.posted = Path(folder.name, "r.mp4"), Path(folder.name, "posted.json")
+        self.reel.write_bytes(b"video-bytes")
+
+    def posted_ids(self):
+        return [p["media_id"] for p in json.loads(self.posted.read_text(encoding="utf-8"))]
+
+    def test_success(self):
+        self.assertIn("https://example.test/reel/1", self.run_upload(["IN_PROGRESS", "FINISHED"]))
+        create, send = FakeMeta.log[0], FakeMeta.log[1]
+        sent = json.loads(create[3])
+        self.assertEqual((sent["media_type"], sent["upload_type"], sent["caption"]),
+                         ("REELS", "resumable", "ക്യാപ്ഷൻ\n\nSources: Src\n\nVideo: Clip by A, CC BY\n\n#ടെക്"))
+        self.assertEqual(send[3], b"video-bytes")
+        self.assertEqual((send[2]["Authorization"], send[2]["offset"], send[2]["file_size"]),
+                         ("OAuth TOKEN", "0", "11"))
+        self.assertEqual(self.posted_ids(), ["M1"])
+        with self.assertRaisesRegex(up.PipelineError, "already posted"):
+            self.run_upload([])
+
+    def test_rejected_video_is_not_published_or_recorded(self):
+        with self.assertRaisesRegex(up.PipelineError, "rejected"):
+            self.run_upload(["ERROR"])
+        self.assertFalse(any("media_publish" in call[1] for call in FakeMeta.log))
+        self.assertEqual(self.posted_ids(), [])
+
+    def test_publish_error_but_live_is_recorded(self):
+        self.run_upload(["FINISHED", "PUBLISHED"], publish_code=500)
+        self.assertEqual(self.posted_ids(), [""])
+
+    def test_publish_error_not_live(self):
+        with self.assertRaisesRegex(up.PipelineError, "Oops"):
+            self.run_upload(["FINISHED", "FINISHED"], publish_code=500)
+        self.assertEqual(self.posted_ids(), [])
+
+    def test_dry_run_calls_nothing(self):
+        self.assertIn("DRY RUN", self.run_upload([], dry_run=True))
+        self.assertEqual(FakeMeta.log, [])
+
+
+def api_error(code):
+    request = httpx2.Request("POST", "https://example.test")
+    return APIStatusError("x", response=httpx2.Response(code, request=request), body=None)
+
+
+class Voice(unittest.TestCase):
+    sections = [{"tts_text": word} for word in ("ഒന്ന്", "രണ്ട്", "മൂന്ന്", "നാല്", "അഞ്ച്")]
+
+    def record(self, answers):
+        """answers maps a model to an error code, or to None for success."""
+        calls = []
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            tone = folder / "tone.wav"
+            media.run_ffmpeg("-f", "lavfi", "-i", "sine=440:r=24000:d=2", tone)
+            data = base64.b64encode(tone.read_bytes()).decode()
+
+            def create(model, **_):
+                calls.append(model)
+                if answers[model]:
+                    raise api_error(answers[model])
+                return SimpleNamespace(output_audio=SimpleNamespace(data=data))
+
+            client = SimpleNamespace(interactions=SimpleNamespace(create=create))
+
+            def backup(texts, target):
+                calls.append("backup")
+                return [Path(media.shutil.copy(tone, target / f"b{i}.wav"))
+                        for i in range(len(texts))]
+
+            with mock.patch.object(media.genai, "Client", return_value=client), \
+                    mock.patch.object(media, "WORK_DIR", folder), \
+                    mock.patch.object(media, "cloud_voice", backup), \
+                    mock.patch.object(media.time, "sleep"), \
+                    mock.patch.dict("os.environ", GEMINI_API_KEY="k", GEMINI_API_KEY_BACKUP="",
+                                    TTS_PROVIDER=""), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                parts = media.create_voice(self.sections, "bulletin")
+                before = parts[0]["duration"]
+                media.change_tempo(parts, 1.1)
+                self.assertAlmostEqual(parts[0]["duration"], before / 1.1, delta=0.1)
+        return calls
+
+    def test_models_and_backup(self):
+        first, second = media.TTS_MODELS
+        self.assertEqual(self.record({first: None}), [first] * 3)
+        self.assertEqual(self.record({first: 404, second: None}), [first] + [second] * 3)
+        self.assertEqual(self.record({first: 429, second: 429}),
+                         [first] * 3 + [second] * 3 + ["backup"])
+
+    def test_cloud_voice_order_and_pieces(self):
+        asked = []
+
+        def speak(input, voice, **_):
+            asked.append(voice.name)
+            if voice.name == media.CLOUD_VOICES[0]:
+                raise media.GoogleAPIError("no")
+            target = io.BytesIO()
+            with media.wave.open(target, "wb") as file:
+                file.setnchannels(1)
+                file.setsampwidth(2)
+                file.setframerate(media.CLOUD_RATE)
+                file.writeframes(b"\0\1" * 2400)
+            return SimpleNamespace(audio_content=target.getvalue())
+
+        text = "ഇതൊരു നീണ്ട വാക്യമാണ്. " * 100
+        pieces = media.cloud_pieces(text)
+        self.assertEqual(" ".join(pieces), text.strip())
+        self.assertLessEqual(max(len(p.encode()) for p in pieces), 5000)
+        with tempfile.TemporaryDirectory() as name, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(media, "_cloud_client", return_value=SimpleNamespace(synthesize_speech=speak)):
+            paths = media.cloud_voice([text, "രണ്ട്."], Path(name))
+            with media.wave.open(str(paths[0])) as file:
+                self.assertEqual(file.getnframes(), 2400 * len(pieces))
+        self.assertEqual(asked, [media.CLOUD_VOICES[0]] + [media.CLOUD_VOICES[1]] * (len(pieces) + 1))
+
+    def test_backup_only_for_quota(self):
+        first, second = media.TTS_MODELS
+        for code in (400, 503):
+            with self.subTest(code), self.assertRaises(media.PipelineError):
+                self.record({first: code, second: code})
+
+
+class FakeYouTube(FakeMeta):
+    drop, received, log, channel = False, b"", [], "@technewtrendml"
+
+    def _handle(self):
+        cls = type(self)
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        cls.log.append((self.command, self.path, dict(self.headers), body))
+        code, answer, extra = 200, {}, {}
+        if self.path == "/token":
+            answer = {"access_token": "T", "refresh_token": "R"}
+        elif self.path.startswith("/channels"):
+            answer = {"items": [{"snippet": {"title": "C", "customUrl": cls.channel}}]}
+        elif self.path.startswith("/upload"):
+            extra = {"Location": f"http://127.0.0.1:{self.server.server_port}/session"}
+        elif self.path == "/session":
+            if not body:
+                code, extra = 308, {"Range": f"bytes=0-{len(cls.received) - 1}"}
+            elif cls.drop:  # half of the file arrives, then the server has a problem
+                cls.drop, cls.received, code = False, body[:5], 503
+            else:
+                cls.received += body
+                answer = {"id": "VID"}
+        data = json.dumps(answer).encode()
+        self.send_response(code)
+        for name, value in {"Content-Length": str(len(data)), **extra}.items():
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = do_PUT = _handle
+
+
+class YouTube(unittest.TestCase):
+    script = {"stories": STORIES, "yt_script": {
+        "title": "Title", "description": "വിവരണം", "tags": ["a", "b"], "credits": ["Clip by A, CC BY"],
+        "chapters": ["00:00 ആമുഖം", "00:15 Tesla", "00:40 NASA"]},
+        "ig_script": {"sections": [{"story": None}, {"story": 1}], "title": "Tesla വാർത്ത",
+                      "caption": "ക്യാപ്ഷൻ", "hashtags": "#ടെക് #Tesla"}}
+
+    def test_chapters(self):
+        sections = [{}, {"chapter": "A"}, {"chapter": "B"}, {"chapter": "C"}, {}]
+        self.assertEqual(yt.chapters(sections, [1.5, 15, 70, 75, 130], 150),
+                         ["00:00 ഇന്നത്തെ പ്രധാന വാർത്ത", "00:15 A", "01:10 C", "02:10 നിങ്ങളുടെ അഭിപ്രായം?"])
+        self.assertEqual(yt.chapters(sections[:2], [1.5, 15], 60), [])  # YouTube needs three
+
+    def test_details(self):
+        with mock.patch.dict("os.environ", YOUTUBE_PRIVACY=""):
+            details = yt.build_details(self.script)
+            long = {**self.script, "yt_script": {**self.script["yt_script"],
+                                                "credits": ["ക്രെഡിറ്റ് " * 20 + str(i) for i in range(40)]}}
+            size = len(yt.build_details(long)["snippet"]["description"].encode())
+        text = details["snippet"]["description"]
+        for part in ("00:15 Tesla", "S0: u0", "Clip by A, CC BY", "#MalayalamTech #TechNewsMalayalam"):
+            self.assertIn(part, text)
+        self.assertLessEqual(size, 5000)
+        self.assertEqual(details["status"]["privacyStatus"], "private")
+        self.assertTrue(details["status"]["containsSyntheticMedia"])
+
+    def upload(self, drop, how="upload_bulletin", platform="youtube"):
+        FakeYouTube.drop, FakeYouTube.received, FakeYouTube.log = drop, b"", []
+        server = HTTPServer(("127.0.0.1", 0), FakeYouTube)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        token = {"client_id": "i", "client_secret": "s", "refresh_token": "r"}
+        with tempfile.TemporaryDirectory() as name:
+            video, posted = Path(name, "v.mp4"), Path(name, "posted.json")
+            video.write_bytes(b"video-bytes")
+            try:
+                with mock.patch.multiple(yt, TOKEN_URL=base + "/token", UPLOAD_URL=base + "/upload", API_URL=base,
+                                         THUMBNAIL_URL=base + "/thumb", THUMBNAIL_FILE=video,
+                                         BULLETIN_FILE=video, REEL_FILE=video, RETRY_WAIT=0), \
+                        mock.patch.object(fetch_news, "POSTED_FILE", posted), \
+                        mock.patch.dict("os.environ", YOUTUBE_TOKEN_JSON=json.dumps(token)), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    getattr(yt, how)(self.script, False)
+                    with self.assertRaisesRegex(yt.PipelineError, "already uploaded"):
+                        getattr(yt, how)(self.script, False)
+            finally:
+                server.shutdown()
+                server.server_close()
+            saved = json.loads(posted.read_text(encoding="utf-8"))
+        self.assertIn("https://youtu.be/VID", out.getvalue())
+        self.assertEqual(FakeYouTube.received, b"video-bytes")
+        self.assertEqual({(p["platform"], p["media_id"]) for p in saved}, {(platform, "VID")})
+
+    def test_upload(self):
+        self.upload(drop=False)
+
+    def test_short(self):
+        self.upload(False, "upload_short", "youtube_short")
+        self.assertNotIn("/thumb", " ".join(path for _, path, *_ in FakeYouTube.log))
+        details = yt.build_details(self.script, short=True)
+        self.assertEqual(details["snippet"]["title"], "Tesla വാർത്ത #Shorts")
+        self.assertIn("S1: u1", details["snippet"]["description"])
+        self.assertNotIn("S0: u0", details["snippet"]["description"])
+        self.assertTrue(details["status"]["containsSyntheticMedia"])
+
+    def test_daily_limit(self):
+        now = datetime(2026, 12, 16, 10, tzinfo=timezone.utc)  # 2 AM in California
+        items = [{"platform": "youtube", "media_id": str(i), "posted_at": when} for i, when in enumerate(
+            ["2026-12-16T07:59:00+00:00", "2026-12-16T08:01:00+00:00", "2026-12-16T09:00:00+00:00"])]
+        items += [items[-1], {**items[-1], "platform": "instagram", "media_id": "x"}]
+        with mock.patch.object(yt, "load_posted", return_value=items):
+            self.assertEqual(yt.uploads_today(now), 2)
+        with mock.patch.object(yt, "uploads_today", return_value=6), \
+                self.assertRaisesRegex(yt.PipelineError, "free limit"):
+            self.upload(drop=False)
+
+    def test_wrong_channel_is_refused(self):
+        with mock.patch.object(FakeYouTube, "channel", "@other"), \
+                self.assertRaisesRegex(yt.PipelineError, "not @technewtrendml"):
+            self.upload(drop=False)
+        self.assertEqual(FakeYouTube.received, b"")
+
+    def test_upload_continues_after_a_break(self):
+        self.upload(drop=True)
+
+
+class YouTubeSignIn(unittest.TestCase):
+    """The whole sign-in against a pretend Google."""
+
+    def sign_in(self, channel="@technewtrendml", kind="installed"):
+        server = HTTPServer(("127.0.0.1", 0), FakeYouTube)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}"
+
+        def browser(link):
+            query = {k: v[0] for k, v in parse_qs(urlsplit(link).query).items()}
+            address = query["redirect_uri"]
+            threading.Thread(target=lambda: [requests.get(address, params=answer, timeout=9) for answer in (
+                {"code": "bad", "state": "wrong"}, {"code": "good", "state": query["state"]})],
+                daemon=True).start()
+
+        with tempfile.TemporaryDirectory() as folder:
+            client, token = Path(folder, "c.json"), Path(folder, "t.json")
+            client.write_text(json.dumps({kind: {"client_id": "i", "client_secret": "s"}}))
+            FakeYouTube.log = []
+            try:
+                with mock.patch.multiple(auth_youtube, CLIENT_FILE=client, YOUTUBE_TOKEN_FILE=token), \
+                        mock.patch.multiple(yt, TOKEN_URL=base + "/token", API_URL=base), \
+                        mock.patch.object(FakeYouTube, "channel", channel), \
+                        mock.patch.object(auth_youtube.webbrowser, "open", browser), \
+                        contextlib.redirect_stdout(io.StringIO()) as out, \
+                        contextlib.redirect_stderr(out):
+                    code = auth_youtube.main()
+            finally:
+                server.shutdown()
+                server.server_close()
+            return code, out.getvalue(), json.loads(token.read_text()) if token.exists() else None
+
+    def test_sign_in(self):
+        code, text, token = self.sign_in()
+        wanted = {"client_id": "i", "client_secret": "s", "refresh_token": "R"}
+        self.assertEqual((code, token), (0, wanted))
+        self.assertEqual(json.loads(text.strip().splitlines()[-1]), wanted)
+        self.assertIn(b"code=good", FakeYouTube.log[0][3])
+
+    def test_wrong_channel_or_file(self):
+        for options in ({"channel": "@other"}, {"kind": "web"}):
+            with self.subTest(options):
+                code, _, token = self.sign_in(**options)
+                self.assertEqual((code, token), (1, None))
+
+
+class Footage(unittest.TestCase):
+    def test_relevance(self):
+        self.assertEqual(media.relevance("electric car charging", "ev, electric car, charger"), 1)
+        self.assertLess(media.relevance("artificial intelligence", "heart, lake, forest"), 0.5)
+
+    def test_scenery_is_blocked(self):
+        self.assertTrue(media.off_topic("car driving", "car, road, forest, landscape"))
+        self.assertTrue(media.off_topic("laptop", "laptop, green screen, channel"))
+        self.assertTrue(media.off_topic("laptop", "laptop, subscribe, button"))
+        self.assertFalse(media.off_topic("car driving", "car, road, highway"))
+        self.assertFalse(media.off_topic("forest fire drone", "forest, drone"))
+
+    def test_only_creative_commons(self):
+        def video(name, licence, title="BYD Seal electric test", length="PT2M"):
+            return {"id": name, "status": {"license": licence}, "contentDetails": {"duration": length},
+                    "snippet": {"title": title, "channelTitle": "C"}}
+
+        found = {"items": [{"id": {"videoId": n}} for n in "abcd"]}
+        details = {"items": [video("a", "youtube"), video("b", "creativeCommon"),
+                             video("c", "creativeCommon", "Cooking show"),
+                             video("d", "creativeCommon", length="PT2H")]}
+        with mock.patch.object(media, "_stock_get", side_effect=[found, details]) as get, \
+                mock.patch.dict("os.environ", YOUTUBE_API_KEY="k"):
+            videos = media.find_creative_commons("BYD Seal electric car")
+        self.assertEqual([v["id"] for v in videos], ["youtube-b"])
+        self.assertEqual(get.call_args_list[0].kwargs["params"]["videoLicense"], "creativeCommon")
+        self.assertIn("CC BY", videos[0]["credit"])
+
+    def test_cuts_fill_every_frame(self):
+        a, b = [{"path": "a"}], [{"path": "b"}, {"path": "c"}]
+        plan = render.clip_plan([(0, 4.2, a), (4.2, 20.01, b)], 5, 601)
+        self.assertEqual(sum(count for *_, count in plan), 601)
+        self.assertEqual([clip for clip, *_ in plan], ["a", "b", "c", "b"])
+
+
+class Cutaways(unittest.TestCase):
+    def test_plan(self):
+        sections = [{"story": None}, {"story": 0}, {"story": 1}, {"story": None}]
+        captions = [(i * 2.7, "x", 0) for i in range(60)]
+        plan = render.cutaway_plan(sections, captions, [0, 15, 68, 120, 140])
+        self.assertGreaterEqual(sum(story == 0 for *_, story in plan), 2)
+        for start, end, story in plan:
+            self.assertTrue(5 <= end - start <= 8)
+            low, high = ((15, 68), (68, 120))[story]
+            self.assertTrue(low + 9 <= start and end <= high - 3)
+        self.assertEqual(render.cutaway_plan(sections, captions, [0, 5, 12, 20, 25]), [])
+
+    def test_shot_differs_from_the_studio_screen(self):
+        plan = [("a", 0, 300), ("b", 0, 300)]
+        clips = [[{"path": "a"}, {"path": "b"}]]
+        self.assertEqual([c for c, *_ in render._cutaway_clips([(1, 7, 0), (11, 17, 0)], plan, clips)],
+                         ["b", "a"])
+
+
+class Music(unittest.TestCase):
+    def test_levels(self):
+        rate = soundtrack.SAMPLE_RATE
+        voice = np.zeros(rate * 12, np.float32)
+        voice[int(1.5 * rate):4 * rate] = voice[7 * rate:10 * rate] = 0.3
+        level = soundtrack.music_level(voice, 1.5, 2.0)
+        for second, wanted in ((0.5, 0.65), (3, 0.12), (5.5, 0.15), (8.5, 0.12), (10.8, 0.65), (11.99, 0)):
+            self.assertAlmostEqual(float(level[int(second * rate)]), wanted, delta=0.02)
+
+    def test_loop_has_no_hole(self):
+        voice = np.full(soundtrack.SAMPLE_RATE * 3, 0.3, np.float32)
+        level = soundtrack.music_level(voice, 0.3, 0.25, loop=True)  # the short ends without a sting
+        self.assertLess(float(level[int(2.9 * soundtrack.SAMPLE_RATE)]), 0.2)
+        music = soundtrack.loop_music(np.ones((3 * 44100, 2), np.float32), 10 * 44100)
+        self.assertEqual(music.shape, (441000, 2))
+        self.assertGreater(music.min(), 0.99)
+
+
+class Length(unittest.TestCase):
+    def test_length(self):
+        def tempo(parts, factor):
+            for part in parts:
+                part["duration"] /= factor
+
+        for name, low, high, spoken_seconds in (("reel", 45, 55, (42, 48, 55)),
+                                                ("bulletin", 270, 330, (255, 300, 350))):
+            for seconds in spoken_seconds:
+                parts = [{"duration": seconds / 2}, {"duration": seconds / 2}]
+                with self.subTest(name=name, seconds=seconds), \
+                        mock.patch.object(pipeline, "create_voice", return_value=parts), \
+                        mock.patch.object(pipeline, "change_tempo", tempo), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    result = pipeline.voice_for({pipeline.SCRIPT_KEYS[name]: {"sections": []}}, name)
+                    self.assertTrue(low <= render.video_seconds(result, name) <= high)
+
+
+class Live(unittest.TestCase):
+    def test_cloud_voice_comes_first(self):
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(live, "WORK_DIR", Path(name)), \
+                mock.patch.object(live, "voice_routes", return_value=[("c", "m")]), \
+                mock.patch.object(live, "run_ffmpeg"), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(live, "_decode", return_value=np.zeros((9, 1))), \
+                mock.patch.object(live, "_gemini_audio", return_value=b"x") as gemini, \
+                mock.patch.object(live, "cloud_voice", return_value=[Path("a.wav")]) as cloud:
+            live.Voice().speak("ഒന്ന്")
+            gemini.assert_not_called()
+            cloud.side_effect = live.PipelineError("down")
+            live.Voice().speak("ഒന്ന്")
+            gemini.assert_called_once()
+
+    def test_numbers_must_have_been_heard(self):
+        text = "പുതിയ ഫോണിന്റെ ബാറ്ററി 7000 ആണ്! " + "അതൊരു വലിയ മാറ്റമാണ്, " * 5
+        facts = [live.Fact(label="ബാറ്ററി", value="7000 mAh"), live.Fact(label="വില", value="$999")]
+        reply = live.Comment(heard="Battery 7000 mAh", quiet=False, names=[], comment=text, facts=facts)
+        self.assertEqual(live.check_comment(reply)[1], [("ബാറ്ററി", "7000 mAh")])
+        with self.assertRaises(ValueError):
+            live.check_comment(reply.model_copy(update={"heard": "A big battery"}))
+        self.assertEqual(live.check_comment(reply.model_copy(update={"quiet": True})), ({}, []))
+
+    def test_stream_key(self):
+        self.assertEqual(live.stream_target("abcd-efgh-1234"), live.YOUTUBE_ADDRESS + "abcd-efgh-1234")
+        self.assertEqual(live.stream_target("rtmp://x/y"), "rtmp://x/y")
+        with self.assertRaises(live.PipelineError):
+            live.stream_target("not a key")
+
+
+class Lips(unittest.TestCase):
+    rate, fps = 8000, 30
+    closed = Image.new("RGB", (1080, 1920), (90, 60, 50))
+    opened = Image.new("RGB", (1080, 1920), (200, 60, 50))
+
+    def voice(self):
+        """One second of sound, one of silence, one of sound."""
+        tone = np.sin(np.arange(self.rate) * 0.5) * 0.4
+        return np.concatenate([tone, tone * 0, tone]).astype(np.float32)
+
+    def test_mouth_follows_voice(self):
+        openness = lip_sync.mouth_openness(self.voice(), self.rate, self.fps, 90)
+        self.assertGreater(openness[10:25].min(), 0.8)
+        self.assertLess(openness[36:58].max(), 0.05)
+        self.assertEqual(lip_sync.mouth_openness(self.voice() * 0, 8000, 30, 90).max(), 0)
+
+    def make(self, space):
+        with tempfile.TemporaryDirectory() as name, \
+                mock.patch.object(lip_sync, "WORK_DIR", Path(name)), \
+                mock.patch.object(lip_sync, "_ask_space", space), \
+                mock.patch.dict("os.environ", LIP_SYNC="auto"), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            mouth = lip_sync.make_mouth(self.closed, self.opened, self.voice(), self.rate, 30, 90)
+        left, top = lip_sync.MOUTH_BOX[:2]
+        return mouth(15).getpixel((548 - left, 733 - top)), out.getvalue()
+
+    def answer(self, forehead, mouth, seconds=3):
+        def space(name, endpoint, inputs, wait, target):
+            lip_sync.run_ffmpeg(
+                "-f", "lavfi", "-i", f"color={forehead}:s=512x512:r=25:d={seconds}",
+                "-vf", f"drawbox=0:300:512:212:{mouth}:fill", "-pix_fmt", "yuv420p", target)
+        return space
+
+    def test_cloud_is_used_when_good(self):
+        pixel, out = self.make(self.answer("0x5a3c32", "0x2020e0"))
+        self.assertGreater(pixel[2], 180)
+        self.assertNotIn("this computer", out)
+
+    def test_fallback(self):
+        def broken(*_):
+            raise RuntimeError("quota")
+        for space in (broken, self.answer("0xffffff", "0x2020e0"),
+                      self.answer("0x5a3c32", "0x2020e0", 1)):
+            pixel, out = self.make(space)
+            self.assertIn("this computer", out)
+            self.assertGreater(pixel[0], 180)
+
+
+if __name__ == "__main__":
+    unittest.main()

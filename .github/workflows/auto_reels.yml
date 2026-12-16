@@ -1,0 +1,133 @@
+name: Auto reels
+
+# Two bulletins and four shorts a day, and a look at the headlines every half hour.
+# Scheduled videos are dry runs until the repository variable LIVE_UPLOAD is set to true, and the
+# half-hourly look only runs when the variable BREAKING_WATCH is true as well.
+# Only accounts whose secrets are set get an upload.
+on:
+  schedule: # UTC; India is 5:30 ahead
+    - cron: "17 1 * * *" # bulletin, 6:47 AM IST
+    - cron: "17 3 * * *" # short, 8:47 AM IST
+    - cron: "17 5 * * *" # short, 10:47 AM IST
+    - cron: "17 12 * * *" # bulletin, 5:47 PM IST
+    - cron: "17 14 * * *" # short, 7:47 PM IST
+    - cron: "17 16 * * *" # short, 9:47 PM IST
+    - cron: "7,37 * * * *" # breaking news radar
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to make
+        type: choice
+        options: [bulletin, short, breaking_watch, both]
+        default: short
+      live:
+        description: Upload to the connected accounts
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+# The radar has its own line: a waiting run is dropped when a newer one arrives, and it must
+# never push a bulletin out of the line.
+concurrency:
+  group: auto-reels-${{ (github.event.schedule == '7,37 * * * *' || inputs.mode == 'breaking_watch') && 'radar' || 'videos' }}
+  cancel-in-progress: false
+
+jobs:
+  videos:
+    if: github.event.schedule != '7,37 * * * *' || (vars.LIVE_UPLOAD == 'true' && vars.BREAKING_WATCH == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_API_KEY_BACKUP: ${{ secrets.GEMINI_API_KEY_BACKUP }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+      TTS_PROVIDER: gemini
+      GCP_TTS_SA_JSON: ${{ secrets.GCP_TTS_SA_JSON }}
+      PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+      PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+      YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
+      IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+      YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+      YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'private' }}
+      LIP_SYNC: ${{ vars.LIP_SYNC || 'auto' }}
+      LIVE: ${{ (github.event_name == 'schedule' && vars.LIVE_UPLOAD == 'true') || inputs.live == true }}
+      SCHEDULE: ${{ github.event.schedule }}
+      CHOSEN: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }} # the newest history, also when this run had to wait
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Keep pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: pip-${{ runner.os }}-
+      - name: Keep fonts
+        uses: actions/cache@v4
+        with:
+          path: fonts
+          key: fonts-${{ hashFiles('captions.py') }}
+      - name: Keep the memory of the radar
+        if: github.event.schedule == '7,37 * * * *' || inputs.mode == 'breaking_watch'
+        uses: actions/cache@v4
+        with:
+          path: radar_state.json
+          key: radar-${{ github.run_id }}
+          restore-keys: radar-
+      - run: pip install -r requirements.txt
+      - name: Choose the mode
+        run: |
+          case "$SCHEDULE" in
+            "17 1 * * *"|"17 12 * * *") mode=bulletin ;;
+            "17 3 * * *"|"17 5 * * *"|"17 14 * * *"|"17 16 * * *") mode=short ;;
+            "7,37 * * * *") mode=breaking_watch ;;
+            *) mode="$CHOSEN" ;;
+          esac
+          echo "MODE=$mode" >> "$GITHUB_ENV"
+      - name: Check the code
+        if: env.MODE != 'breaking_watch'
+        run: python -m unittest
+      - name: Make the videos
+        run: |
+          args=(--mode "$MODE")
+          if [ "$LIVE" != "true" ]; then args+=(--dry-run); fi
+          python main.py "${args[@]}"
+      - name: Remember the posted stories
+        if: always() && env.LIVE == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp posted_history.json "$RUNNER_TEMP/mine.json"
+          for attempt in 1 2 3 4 5; do
+            # Another run may have posted meanwhile: take its history and add ours.
+            git fetch origin "$GITHUB_REF_NAME"
+            git reset --hard FETCH_HEAD
+            cp "$RUNNER_TEMP/mine.json" posted_history.json
+            python fetch_news.py --sync
+            git add posted_history.json
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m "Record posted stories [skip ci]"
+            if git push origin "HEAD:$GITHUB_REF_NAME"; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - name: Keep the videos for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: news-videos
+          path: |
+            output/reel_ig.mp4
+            output/bulletin_yt.mp4
+            output/thumbnail_yt.jpg
+            output/latest_script.json
+          if-no-files-found: ignore
+          retention-days: 2

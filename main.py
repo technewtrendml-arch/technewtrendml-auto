@@ -1,0 +1,157 @@
+"""Run the whole factory: news, scripts, voice, footage, videos, uploads.
+
+python main.py --dry-run                  make both videos, upload nothing
+python main.py --mode bulletin            16:9 bulletin for YouTube, 3 to 4 stories
+python main.py --mode short               9:16 video for YouTube Shorts and Instagram
+python main.py --mode breaking_watch      only acts when something very big has happened
+Without --dry-run the videos go to every connected account.
+"""
+import argparse
+import sys
+import time
+
+from common import SCRIPT_FILE, PipelineError, setting, write_json
+from fetch_media import change_tempo, create_voice, download_backgrounds
+from fetch_news import fetch_news, radar_candidates, sync_history
+from generate_script import (SCRIPT_KEYS, Writer, find_breaking, generate_script,
+                             write_breaking)
+from render_reel import render_bulletin, render_reel, render_thumbnail, video_seconds
+from upload_reel import upload_reel
+from upload_youtube import (DAILY_UPLOADS, chapters, saved_token, upload_bulletin, upload_short,
+                            uploads_today)
+
+LENGTHS = {"reel": (45, 55), "bulletin": (270, 330), "breaking": (180, 300)}  # seconds
+TEMPO_LIMIT = 1.12  # a bigger change in speed starts to sound unnatural
+UPLOADS = {"reel": {"Instagram": upload_reel, "YouTube": upload_short},
+           "bulletin": {"YouTube": upload_bulletin}}
+MODES = {"both": ["reel", "bulletin"], "bulletin": ["bulletin"], "short": ["reel"],
+         "breaking_watch": ["reel", "bulletin"]}
+
+
+def open_platforms() -> list[str]:
+    """Connected accounts that can take a video now."""
+    result = []
+    if all(setting(key, False) for key in ("IG_USER_ID", "IG_ACCESS_TOKEN")):
+        result.append("Instagram")
+    if saved_token():
+        if uploads_today() < DAILY_UPLOADS:
+            result.append("YouTube")
+        else:
+            print(f"YouTube already got {DAILY_UPLOADS} videos today, the free limit.")
+    return result
+
+
+def voice_for(script: dict, name: str) -> list[dict]:
+    """Record one script and bring it to the right length with a small change of speed."""
+    parts = create_voice(script[SCRIPT_KEYS[name]]["sections"], name)
+    seconds, spoken = video_seconds(parts, name), sum(part["duration"] for part in parts)
+    fixed = seconds - spoken  # music and gaps keep their length
+    limits = LENGTHS["breaking" if name == "bulletin" and script.get("breaking") else name]
+    low, high = limits[0] + 0.5, limits[1] - 0.5
+    target = min(high, max(low, seconds))
+    if seconds < low and spoken / (low - fixed) < 1 / TEMPO_LIMIT:
+        target = seconds  # far too short: a slow voice would not save it
+    factor = min(TEMPO_LIMIT, max(1 / TEMPO_LIMIT, spoken / (target - fixed)))
+    if abs(factor - 1) > 0.002:
+        change_tempo(parts, factor)
+        seconds = video_seconds(parts, name)
+    print(f"  {name}: {seconds:.1f} seconds")
+    if not limits[0] <= seconds <= limits[1]:
+        print(f"  WARNING: the {name} is outside {limits[0]}-{limits[1]} seconds")
+    return parts
+
+
+def breaking_script(dry_run: bool) -> dict | None:
+    """The script about a very big story, or None. Usually ends before any AI is used."""
+    articles = fetch_news()
+    candidates = radar_candidates(articles)
+    print(f"Radar: {len(articles)} fresh stories, {len(candidates)} to judge")
+    if not candidates:
+        return None
+    writer = Writer()
+    story = find_breaking(writer, candidates, articles, remember=not dry_run)
+    if not story:
+        print("Nothing big enough.")
+        return None
+    print(f"BREAKING: {story['title']}")
+    return write_breaking(writer, story)
+
+
+def news_script(names: list[str]) -> dict | None:
+    print("1/5 Fetching news")
+    articles = fetch_news()
+    print(f"  {len(articles)} fresh stories")
+    if not articles:
+        print("Nothing new in the last 12 hours, so there is no video this time.")
+        return None
+    print("2/5 Choosing stories and writing the scripts")
+    return generate_script(articles, "reel" in names, "bulletin" in names)
+
+
+def make_videos(script: dict, names: list[str]) -> None:
+    print("3/5 Recording the voice")
+    parts = {name: voice_for(script, name) for name in names}
+    print("4/5 Finding copyright-free footage")
+    clips = download_backgrounds(script["stories"])
+    print("5/5 Rendering (this takes a while)")
+    for name in names:
+        begin = time.monotonic()
+        own = script[SCRIPT_KEYS[name]]
+        shown = {s["story"] for s in own["sections"] if s["story"] is not None}
+        own["credits"] = [clip["credit"] for number in sorted(shown) for clip in clips[number]
+                          if clip["credit"]]
+        if name == "reel":
+            path = render_reel(script, parts[name], clips)
+        else:
+            path, starts = render_bulletin(script, parts[name], clips)
+            print(f"  {render_thumbnail(script, clips)}")
+            own["chapters"] = chapters(own["sections"], starts, video_seconds(parts[name], name))
+        print(f"  {path} ({time.monotonic() - begin:.0f} seconds of work)")
+    write_json(SCRIPT_FILE, script)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Make and post the Malayalam tech news videos")
+    parser.add_argument("--dry-run", action="store_true", help="make the videos, do not upload")
+    parser.add_argument("--mode", choices=list(MODES), default="both", help="what to make")
+    options = parser.parse_args()
+    names = MODES[options.mode]
+    try:
+        # Fail before the slow work if a key is missing.
+        for key in ("GEMINI_API_KEY", "PIXABAY_API_KEY"):
+            setting(key)
+        platforms = ["Instagram", "YouTube"] if options.dry_run else open_platforms()
+        names = [name for name in names if set(UPLOADS[name]) & set(platforms)]
+        if not names:
+            if saved_token() and uploads_today() >= DAILY_UPLOADS:
+                print("No account can take this video today, so it is not made.")
+                return 0
+            raise PipelineError("No account for this video is connected. Run auth_youtube.py or "
+                                "upload_reel.py --setup, or add --dry-run")
+        watching = options.mode == "breaking_watch"
+        script = breaking_script(options.dry_run) if watching else news_script(names)
+        if not script:
+            return 0
+        names = [name for name in names if SCRIPT_KEYS[name] in script]
+        make_videos(script, names)
+        if not options.dry_run:
+            sync_history()  # another run may have posted the same story meanwhile
+    except PipelineError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
+    failed = False
+    for name in names:
+        for platform, upload in UPLOADS[name].items():
+            if platform not in platforms:
+                print(f"The {name} is not uploaded to {platform}: not connected or over its limit.")
+                continue
+            try:  # a problem with one platform must not stop the other
+                upload(script, options.dry_run)
+            except PipelineError as error:
+                print(f"ERROR ({name}, {platform}): {error}", file=sys.stderr)
+                failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

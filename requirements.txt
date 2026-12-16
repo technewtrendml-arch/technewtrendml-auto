@@ -1,0 +1,18 @@
+google-genai>=3.9,<4
+Pillow>=11.3,<12
+numpy
+imageio-ffmpeg
+requests
+feedparser>=6.0.11
+python-dotenv>=1.0
+tzdata
+beautifulsoup4>=4.12
+# Malayalam conjuncts/chillu: Pillow's Windows build cannot shape them on its own.
+uharfbuzz>=0.50
+freetype-py>=2.5
+# Chirp 3 HD, the voice of the live show and the fallback of the videos.
+google-cloud-texttospeech>=2.27
+# Creative Commons footage. YouTube changes often, so keep this one fresh.
+yt-dlp[default]
+# Optional cloud lip-sync on free public HuggingFace Spaces.
+gradio_client>=1.8

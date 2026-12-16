@@ -1,0 +1,20 @@
+# Secrets: never in Git
+.env
+.env.*
+!.env.example
+client_secret*.json
+youtube_token*.json
+gcp_tts_sa*.json
+service_account*.json
+*.pem
+*.key
+
+# Made by the program or this computer
+.venv/
+__pycache__/
+work/
+output/
+fonts/
+radar_state.json
+*.log
+.claude/
