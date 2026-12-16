@@ -7,7 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -137,7 +137,7 @@ def spoken(length, start="വാർത്ത "):
 class Script(unittest.TestCase):
     def reel(self, **changes):
         data = dict(names=[], hook="വാർത്ത 5 ലക്ഷം", highlights=[story(0, 760)],
-                    outro="ഫുൾ ബുള്ളറ്റിൻ കാണൂ", title="Tesla വാർത്ത", caption="ക്യാപ്ഷൻ?", hashtags="#tech tech #ai")
+                    outro="ചാനൽ ഫോളോ ചെയ്യൂ", title="Tesla വാർത്ത", caption="ക്യാപ്ഷൻ?", hashtags="#tech tech #ai")
         return build_reel(Reel(**{**data, **changes}), STORIES)
 
     def bulletin(self, **changes):
@@ -156,13 +156,43 @@ class Script(unittest.TestCase):
         same, silent = [story(1, 380)] * 2, {**story(0, 760), "tts_text": spoken(760)}
         for bad in ({"highlights": same}, {"highlights": [silent]}, {"hook": "English only"}, {"hook": "ഈ WhatsApp വാർത്ത"},
                     {"hook": "വില 999"}, {"caption": "വില 999"}, {"hashtags": ""},
-                    {"outro": spoken(900, "ബുള്ളറ്റിൻ ")}, {"outro": "ഫോളോ"}, {"hook": "ഹലോ കൂട്ടുകാരേ"}):
+                    {"outro": spoken(900, "ഫോളോ ")}, {"outro": "ഫുൾ ബുള്ളറ്റിൻ കാണൂ, ഫോളോ ചെയ്യൂ"}, {"outro": "വീണ്ടും കാണാം"}, {"hook": "ഹലോ കൂട്ടുകാരേ"}):
             with self.subTest(bad), self.assertRaises(ValueError):
                 self.reel(**bad)
         for bad in ({"stories": []}, {"title": "Tesla വില 999"}, {"intro": "Hello"}, {"title": "Tesla വാ" + "ാ" * 60},
                     {"title": "Tesla only"}, {"intro": spoken(220, "നമസ്കാരം, ")}, {"intro": spoken(220)}, {"outro": spoken(220)}):
             with self.subTest(bad), self.assertRaises(ValueError):
                 self.bulletin(**bad)
+
+    def test_bulletin_is_only_named_when_it_is_there(self):
+        now = datetime(2026, 12, 17, 3, tzinfo=timezone.utc)
+
+        def online(count, hours, platform="youtube", privacy="public"):
+            posted = (now - timedelta(hours=hours)).isoformat()
+            items = [{"platform": platform, "media_id": "V", "posted_at": posted}] * count
+            with mock.patch.object(generate_script, "load_posted", return_value=items), \
+                    mock.patch.dict("os.environ", YOUTUBE_PRIVACY=privacy):
+                return generate_script.bulletin_online(now)
+
+        self.assertTrue(online(4, 2))
+        for case in ((4, 25), (1, 2), (0, 0), (4, 2, "youtube_short"), (4, 2, "youtube", "private")):
+            self.assertFalse(online(*case), case)
+        draft = Reel(names=[], hook="വാർത്ത", highlights=[story(0, 760)], outro="ഫുൾ ബുള്ളറ്റിൻ ചാനലിലുണ്ട്",
+                     title="Tesla വാർത്ത", caption="ക്യാപ്ഷൻ?", hashtags="#tech")
+        build_reel(draft, STORIES, True)
+        with self.assertRaisesRegex(ValueError, "never mention"):
+            build_reel(draft, STORIES)
+        draft.outro = "ഫോളോ ചെയ്യൂ"
+        with self.assertRaisesRegex(ValueError, "full daily bulletin"):
+            build_reel(draft, STORIES, True)
+
+    def test_length_of_time_needs_the_facts(self):
+        facts = "It has two memory tiers and a 7,000mAh battery. It ships in 3 weeks, after two long years."
+        for good in ("3 ആഴ്ചയ്ക്കുള്ളിൽ വരും", "മൂന്ന് ആഴ്ച കഴിഞ്ഞ്", "രണ്ട് വർഷത്തിന് ശേഷം", "ഒരു ദിവസം നോക്കാം"):
+            generate_script._check_spoken(good, facts, "x")
+        for bad in ("കറന്റ് പോയാലും രണ്ട് ദിവസം ഫോൺ ചാർജ് തീരില്ല", "2 ദിവസം ചാർജ് നിൽക്കും", "മൂന്ന് മണിക്കൂർ മതി"):
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, "length of time"):
+                generate_script._check_spoken(bad, facts, "x")
 
     def test_numbers(self):
         numbers = allowed_numbers("500,000 cards, $20 million and three cars, 1.5 billion")
@@ -215,7 +245,7 @@ class Script(unittest.TestCase):
 
     def test_leak_must_be_called_a_leak(self):
         leak = [{**STORIES[0], "unconfirmed": True}]
-        draft = Reel(names=[], hook="വാർത്ത", highlights=[story(0, 760)], outro="ബുള്ളറ്റിൻ", title="Pixel വാർത്ത",
+        draft = Reel(names=[], hook="വാർത്ത", highlights=[story(0, 760)], outro="ഫോളോ ചെയ്യൂ", title="Pixel വാർത്ത",
                      caption="ക്യാപ്ഷൻ?", hashtags="#tech")
         with self.assertRaisesRegex(ValueError, "leak"):
             build_reel(draft, leak)
@@ -225,7 +255,7 @@ class Script(unittest.TestCase):
     def test_numbers_are_spoken_in_english(self):
         facts = ("The Signature 27, iPhone 17 Pro Max, Galaxy S26 Ultra, Zeekr 9X, L4, 5G, Nothing Phone 3a, "
                  "Snapdragon 8 Elite, 120Hz, 100W, 200MP, 16GB RAM, 1TB, 7,000mAh, 6.78 inches, 0 to 100 km/h, "
-                 "June 15, 2026, 699 dollars, 4 cameras")
+                 "June 15, 2026, 699 dollars, 4 cameras, two days")
         for written, spoken in {
                 "സിക്കർ ഒമ്പത് എക്സ്": "സിക്കർ നയൻ എക്സ്", "എൽ4 കാർ": "ലെവൽ ഫോർ കാർ",
                 "ഐഫോൺ പതിനേഴ് പ്രോ മാക്സ്": "ഐഫോൺ സെവൻറ്റീൻ പ്രോ മാക്സ്",
@@ -253,7 +283,7 @@ class Script(unittest.TestCase):
         replies = iter(['{"claims": [{"claim": "It is approved", "facts_say": "a vote, not an approval", "wrong": true}]}',
                         '{"claims": []}'])
         writer, prompts = generate_script.Writer.__new__(generate_script.Writer), []
-        draft = Reel(names=[], hook="വാർത്ത", highlights=[story(0, 760)], outro="ബുള്ളറ്റിൻ", title="Tesla വാർത്ത",
+        draft = Reel(names=[], hook="വാർത്ത", highlights=[story(0, 760)], outro="ഫോളോ ചെയ്യൂ", title="Tesla വാർത്ത",
                      caption="ക്യാപ്ഷൻ?", hashtags="#tech").model_dump_json()
 
         def reply(prompt, schema, **_):
@@ -277,7 +307,7 @@ class Script(unittest.TestCase):
                 if schema is generate_script.Review:
                     return next(replies)
                 prompts.append(prompt)
-                return Reel(names=[], hook="വാർത്ത", highlights=[story(next(drafts), 760)], outro="ബുള്ളറ്റിൻ",
+                return Reel(names=[], hook="വാർത്ത", highlights=[story(next(drafts), 760)], outro="ഫോളോ ചെയ്യൂ",
                             title="Tesla വാർത്ത", caption="ക്യാപ്ഷൻ?", hashtags="#tech").model_dump_json()
 
             writer.reply = reply
