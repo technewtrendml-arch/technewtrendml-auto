@@ -265,6 +265,39 @@ class Script(unittest.TestCase):
         self.assertEqual(len(prompts), 4)
         self.assertIn("not an approval", prompts[2])
 
+    def test_short_leaves_a_story_that_fails_the_fact_check_twice(self):
+        wrong = '{"claims": [{"claim": "It is approved", "facts_say": "only a vote", "wrong": true}]}'
+
+        def run(ids, reviews, count=2):
+            replies, drafts, prompts = iter(reviews), iter(ids), []
+            writer = generate_script.Writer.__new__(generate_script.Writer)
+
+            def reply(prompt, schema, **_):
+                if schema is generate_script.Review:
+                    return next(replies)
+                prompts.append(prompt)
+                return Reel(names=[], hook="വാർത്ത", highlights=[story(next(drafts), 760)], outro="ബുള്ളറ്റിൻ",
+                            title="Tesla വാർത്ത", caption="ക്യാപ്ഷൻ?", hashtags="#tech").model_dump_json()
+
+            writer.reply = reply
+            data = [{"id": i, "title": f"Story {i}"} for i in range(count)]
+            with contextlib.redirect_stdout(io.StringIO()):
+                script = generate_script._write_reel(writer, data, STORIES)
+            return script["sections"][1]["story"], prompts
+
+        good = '{"claims": []}'
+        told, prompts = run([0, 0, 1], [wrong, wrong, good])
+        self.assertEqual(told, 1)
+        self.assertIn("Story 0", prompts[1])
+        self.assertNotIn("Story 0", prompts[2])
+        self.assertNotIn("REJECTED", prompts[2])  # the new story starts afresh
+        # The story that was left out is not accepted again.
+        self.assertEqual(run([0, 0, 0, 1], [wrong, wrong, good])[0], 1)
+        # The last story keeps all its tries, and nothing wrong ever gets through.
+        self.assertEqual(run([0, 0, 0], [wrong, wrong, good], 1)[0], 0)
+        with self.assertRaises(generate_script.PipelineError):
+            run([0] * 8, [wrong] * 8, 1)
+
     def test_breaking_tells_one_story(self):
         parts = [story(i, 930, headline="തലക്കെട്ട്", chapter="Tesla") for i in range(4)]
         parts[2]["tts_text"] = spoken(930)  # only the first part must name the source
