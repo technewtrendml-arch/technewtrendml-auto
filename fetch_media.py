@@ -26,8 +26,9 @@ VOICE = "Puck"  # the signature voice of the anchor; the same in every video
 TTS_MODELS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
 # Google Cloud Text-to-Speech, when the free limits are used up. The first million characters of
 # a month are free; the welcome credit pays for more.
-CLOUD_VOICES = ["ml-IN-Chirp3-HD-Puck", "ml-IN-Chirp3-HD-Charon", "ml-IN-Wavenet-B"]
-CLOUD_PROJECT = "gen-lang-client-0641446414"
+CLOUD_VOICES = ["ml-IN-Chirp3-HD-Puck", "ml-IN-Chirp3-HD-Fenrir", "ml-IN-Chirp3-HD-Charon"]
+CLOUD_SPEED = 1.06  # as fast and lively as the Puck of Gemini
+CLOUD_PROJECT = "technewtrendml-voice"
 CLOUD_BYTES, CLOUD_RATE = 4500, 24_000  # one request takes 5,000 bytes; a Malayalam letter is 3
 VOICE_TIMEOUT = 180  # seconds; without it one stuck request stops the whole run
 STYLE = ("energetic, charismatic and warm, like a popular Malayalam tech news anchor talking to a "
@@ -175,7 +176,7 @@ def cloud_voice(texts: list[str], folder: Path) -> list[Path]:
                         voice=texttospeech.VoiceSelectionParams(language_code="ml-IN", name=voice),
                         audio_config=texttospeech.AudioConfig(
                             audio_encoding=texttospeech.AudioEncoding.LINEAR16,
-                            sample_rate_hertz=CLOUD_RATE),
+                            sample_rate_hertz=CLOUD_RATE, speaking_rate=CLOUD_SPEED),
                         timeout=60)
                     with wave.open(io.BytesIO(reply.audio_content)) as file:
                         sound.append(file.readframes(file.getnframes()))
