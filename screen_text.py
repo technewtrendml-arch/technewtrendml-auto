@@ -7,7 +7,7 @@ display_text is made from tts_text, so both always say the same.
 import re
 from difflib import SequenceMatcher
 
-from spoken import LETTER, _patterns, decimals, to_digits
+from spoken import LETTER, _patterns, amounts_in_words, decimals, to_digits
 
 # Names that the writer may forget in its list. All of them are sure to mean only this.
 KNOWN = {"എഐ": "AI", "ഇവി": "EV", "ഐഫോൺ": "iPhone", "ഐപാഡ്": "iPad", "ആപ്പിൾ": "Apple", "ഗൂഗിൾ": "Google",
@@ -134,4 +134,4 @@ def spoken_pieces(captions: list[str], tts_text: str) -> list[str]:
         position += len(caption) + 1
         edges.append(max(edges[-1], place(position)))
     edges.append(len(tts_text))
-    return [tts_text[a:b].strip() for a, b in zip(edges, edges[1:])]
+    return [amounts_in_words(tts_text[a:b].strip()) for a, b in zip(edges, edges[1:])]

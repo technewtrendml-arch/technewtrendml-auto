@@ -35,6 +35,7 @@ from common import OUTPUT_DIR, ROOT, WORK_DIR, PipelineError, run_ffmpeg, settin
 from fetch_media import SAMPLE_RATE, _gemini_audio, _story_clips, cloud_voice, voice_routes
 from generate_script import Name, Writer, _clean, _numbers, _section, allowed_numbers
 from screen_text import spoken_pieces, to_screen
+from spoken import amounts_in_words
 from lip_sync import (LEVELS, MOUTH_BOX, _face_mask, _on_face, mouth_openness, mouth_shapes)
 from soundtrack import BED_LEVEL, DUCKED_LEVEL, _decode, loop_music, theme_file, trim_theme
 
@@ -232,6 +233,7 @@ class Voice:
         self.folder.mkdir(parents=True, exist_ok=True)
 
     def speak(self, text: str) -> np.ndarray:
+        text = amounts_in_words(text)
         try:
             raw = cloud_voice([text], self.folder)[0]
         except PipelineError as error:
@@ -401,8 +403,6 @@ def prepare_footage(topic: str) -> tuple[Path, int]:
     folder = WORK_DIR / "live_video"
     folder.mkdir(parents=True, exist_ok=True)
     clips = _story_clips({"category": category, "subject": subject, "broll": broll}, 0, folder, set())
-    if not clips:
-        raise PipelineError("No stock footage could be downloaded")
     credits = [clip["credit"] for clip in clips if clip.get("credit")]
     if credits:
         print("  Add these credits to the description of the live video:")

@@ -20,6 +20,8 @@ from google.genai._interactions_errors import APIConnectionError, APIStatusError
 from google.oauth2 import service_account
 
 from common import ROOT, WORK_DIR, PipelineError, run_ffmpeg, setting
+from brand_clip import brand_clip, is_brand
+from spoken import amounts_in_words
 
 VOICE = "Puck"  # the signature voice of the anchor; the same in every video
 # Both have a free tier with separate limits of about 10 requests a day.
@@ -39,18 +41,20 @@ SAMPLE_RATE = 44_100
 PIXABAY_URL = "https://pixabay.com/api/videos/"
 PEXELS_URL = "https://api.pexels.com/v1/videos/search"
 YOUTUBE_URL = "https://www.googleapis.com/youtube/v3"
-BACKUP_SEARCHES = {"mobile": ["smartphone", "phone screen"],
-                   "cars": ["car driving", "highway traffic"],
-                   "tech": ["artificial intelligence", "circuit board"],
-                   "cyber": ["computer code", "server room"],
-                   "science": ["galaxy stars", "laboratory"]}
+# Another car or phone than the one in the news misleads. Such clips must carry the name of the subject.
+PRODUCTS = set("car cars vehicle vehicles automobile auto suv truck bike motorcycle scooter steering dashboard "
+               "showroom phone phones smartphone smartphones mobile cellphone iphone android tablet ipad laptop "
+               "laptops notebook watch smartwatch headphones earbuds camera drone drones robot robots humanoid "
+               "rocket rockets spacecraft shuttle aircraft airplane plane jet".split())
+KINDS = set("ev suv ai gpu cpu vr ar pc tv usb led oled".split())  # capitals, but not names
 CLIPS_PER_STORY = 6  # a story stays on screen for about a minute
 # Scenery that stock libraries mix into tech searches. Blocked unless a search asks for it.
 SCENERY = set("forest tree trees lake river mountain mountains beach sea ocean flower flowers "
               "landscape sunset sunrise waterfall meadow garden grass bird birds animal animals "
               "cat dog cow horse butterfly rain snow autumn leaves field nature wedding "
               "toy toys amusement fairground carousel "
-              "wine alcohol beer cocktail cartoon cartoons mascot caricature "
+              "dance dancer dancing dancers fashion bikini "
+              "wine alcohol beer cocktail cartoon cartoons anime mascot caricature "
               # Ready-made overlays that other video makers put on their own pictures.
               "subscribe subscribed chroma chromakey greenscreen overlay transition "
               "intro outro template".split())
@@ -223,7 +227,7 @@ def create_voice(sections: list[dict], name: str, use_cloud: bool = False) -> li
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     groups = voice_groups(sections, name)
-    texts = [" ".join(sections[i]["tts_text"] for i in group) for group in groups]
+    texts = [amounts_in_words(" ".join(sections[i]["tts_text"] for i in group)) for group in groups]
     use_cloud = use_cloud or setting("TTS_PROVIDER", False).lower() == "chirp"
     raw_files = record(texts, folder, gemini_first=name == "bulletin" and not use_cloud)
     trim = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence="
@@ -259,6 +263,21 @@ def relevance(search: str, description: str) -> float:
         return {word[:5] for word in re.findall(r"[a-z0-9]{2,}", text.lower())}
     wanted = stems(search)
     return len(wanted & stems(description)) / len(wanted) if wanted else 0.0
+
+
+def shows(search: str, description: str, subject: bool) -> bool:
+    """Does the clip really belong to the story? Its description must have every word of the search.
+    Clips of the subject need all its names (Kia, EV9); other clips must not show a product at all."""
+    described = set(re.findall(r"[a-z0-9]+", description.lower()))
+    if not subject:
+        main = ",".join(description.split(",")[:6])  # the first tags say what is really in the picture
+        return relevance(search, main) == 1 and not described & PRODUCTS
+    words = re.findall(r"[A-Za-z0-9]+", search)
+    names = {word.lower() for word in words if word != word.lower() or word.isdigit()} - KINDS
+    others = " ".join(word for word in words if word.lower() not in names)
+    if not names:
+        return relevance(search, description) == 1
+    return names <= described and (not others or relevance(others, description) > 0)
 
 
 def off_topic(search: str, description: str) -> bool:
@@ -311,7 +330,7 @@ def _pexels(search: str) -> list[dict]:
             for hit in data.get("videos", [])]
 
 
-def _stock_clips(search: str, need: float) -> list[dict]:
+def _stock_clips(search: str, subject: bool) -> list[dict]:
     """Clips from both libraries whose description really matches, best match first."""
     found = []
     for library in (_pexels, _pixabay):
@@ -321,7 +340,7 @@ def _stock_clips(search: str, need: float) -> list[dict]:
             reason = error if isinstance(error, PipelineError) else type(error).__name__
             print(f"  {library.__name__[1:].title()} search '{search}' failed ({reason})")
     good = [clip for clip in found if clip["file"] and clip["duration"] >= 4
-            and relevance(search, clip["about"]) >= need
+            and shows(search, clip["about"], subject)
             and not off_topic(search, clip["about"])]
     # The big screen is wide, so wide clips win between equal matches.
     return sorted(good, key=lambda clip: (-relevance(search, clip["about"]),
@@ -355,7 +374,7 @@ def find_creative_commons(subject: str) -> list[dict]:
         if item.get("status", {}).get("license") != "creativeCommon":
             continue
         snippet, length = item["snippet"], _seconds(item["contentDetails"].get("duration"))
-        if not 20 <= length <= 1800 or relevance(subject, snippet["title"]) < 0.6:
+        if not 20 <= length <= 1800 or not shows(subject, snippet["title"], True):
             continue
         link = f"https://youtu.be/{item['id']}"
         videos.append({"id": f"youtube-{item['id']}", "link": link, "duration": length,
@@ -428,23 +447,19 @@ def _story_clips(story: dict, number: int, folder: Path, used: set[str]) -> list
                 break
     except (requests.RequestException, PipelineError) as error:
         print(f"  YouTube search failed ({error if isinstance(error, PipelineError) else type(error).__name__})")
-    searches = [story["subject"], *story["broll"]]
-    for need in (1.0, 0.6):  # exact matches of every search come before loose ones
-        for search in searches:
-            for clip in _stock_clips(search, need)[:4] if len(clips) < CLIPS_PER_STORY else []:
-                if take(clip, lambda c, p: _download(c["file"]["url"], p)):
-                    break
-    for search in BACKUP_SEARCHES[story["category"]]:
-        if len(clips) >= 3:
-            break
-        for clip in _stock_clips(search, 0.5):
-            if take(clip, lambda c, p: _download(c["file"]["url"], p)):
+    for search, subject in ((story["subject"], True), *((words, False) for words in story["broll"])):
+        taken = 0
+        for clip in _stock_clips(search, subject) if len(clips) < CLIPS_PER_STORY else []:
+            taken += take(clip, lambda c, p: _download(c["file"]["url"], p))
+            if taken == (3 if subject else 1):
                 break
+    if len(clips) < 3:  # nothing, or too little: the name of the channel fills the time
+        clips.append({"path": brand_clip(), "credit": ""})
     return clips
 
 
 def download_backgrounds(stories: list[dict]) -> list[list[dict]]:
-    """For every story a list of {"path", "credit"}."""
+    """For every story a list of {"path", "credit"}. Footage is never borrowed from another story."""
     setting("PIXABAY_API_KEY")
     folder = WORK_DIR / "video"
     shutil.rmtree(folder, ignore_errors=True)
@@ -452,9 +467,7 @@ def download_backgrounds(stories: list[dict]) -> list[list[dict]]:
     used, result = set(), []
     for number, story in enumerate(stories):
         clips = _story_clips(story, number, folder, used)
-        print(f"  Story {number + 1}: {len(clips)} clips for '{story['subject']}'")
+        print(f"  Story {number + 1}: {sum(not is_brand(c['path']) for c in clips)} clips for '{story['subject']}'"
+              + (", with the name of the channel" if is_brand(clips[-1]["path"]) else ""))
         result.append(clips)
-    everything = [clip for clips in result for clip in clips]
-    if not everything:
-        raise PipelineError("No background video could be downloaded")
-    return [clips or everything[:2] for clips in result]
+    return result

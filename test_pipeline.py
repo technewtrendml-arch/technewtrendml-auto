@@ -589,6 +589,20 @@ def api_error(code):
 class Voice(unittest.TestCase):
     sections = [{"tts_text": word} for word in ("ഒന്ന്", "രണ്ട്", "മൂന്ന്", "നാല്", "അഞ്ച്")]
 
+    def test_prices_reach_the_voice_as_words(self):
+        from spoken import amounts_in_words, in_malayalam
+        price = "എഴുപത്തിനാലായിരത്തി തൊള്ളായിരത്തി തൊണ്ണൂറ്റിയഞ്ച്"
+        for text, said in (("ഏകദേശം 74,995 പൗണ്ടാണ്", f"ഏകദേശം {price} പൗണ്ടാണ്"), ("74995 പൗണ്ട്.", f"{price} പൗണ്ട്."),
+                           ("1,50,000 രൂപ, 520 കിലോമീറ്റർ", "ഒരു ലക്ഷത്തി അമ്പതിനായിരം രൂപ, 520 കിലോമീറ്റർ"),
+                           ("2026 ഡിസംബർ 15, 1.5 ലക്ഷം", "2026 ഡിസംബർ 15, 1.5 ലക്ഷം"), ("5,000-ത്തിൽ", "5000-ത്തിൽ")):
+            self.assertEqual(amounts_in_words(text), said)
+        self.assertEqual(in_malayalam(10_000_000), "ഒരു കോടി")
+        heard = []
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(media, "WORK_DIR", Path(name)), \
+                mock.patch.object(media, "record", lambda texts, *_, **__: heard.extend(texts) or []):
+            media.create_voice([{"tts_text": "വില 74,995 പൗണ്ട്."}], "reel")
+        self.assertEqual(heard, [f"വില {price} പൗണ്ട്."])
+
     def test_gemini_reads_bulletins_and_cloud_the_rest(self):
         def run(gemini_first, cloud_works=True, gemini_works=True):
             calls = []
@@ -924,6 +938,40 @@ class YouTubeSignIn(unittest.TestCase):
 
 
 class Footage(unittest.TestCase):
+    def test_only_footage_of_the_story_itself(self):
+        for search, about, subject, good in (
+                ("Kia EV9 electric SUV", "kia, ev9, electric, car", True, True),
+                ("Kia EV9 electric SUV", "red car, electric, suv", True, False),
+                ("Kia EV9 electric SUV", "kia, ev6, electric, car", True, False),
+                ("Tesla car", "tesla, coil, electricity", True, False),
+                ("server room", "server, room, data", False, True),
+                ("charging station", "charging, station, car", False, False),
+                ("electric plug", "oven, kitchen, food, heat, cook, pan, electric, plug", False, False),
+                ("server room", "computer, data", False, False)):
+            with self.subTest(search=search, about=about):
+                self.assertEqual(media.shows(search, about, subject), good)
+
+    def test_channel_name_when_nothing_fits(self):
+        story = {"subject": "Kia EV9", "broll": ["car showroom"], "category": "cars"}
+        wrong = {"id": "1", "about": "car, showroom, woman", "duration": 9, "credit": "",
+                 "file": {"url": "x", "width": 1920, "height": 1080}}
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(media, "WORK_DIR", Path(name)), \
+                mock.patch.object(media, "_pixabay", return_value=[wrong]), \
+                mock.patch.object(media, "_pexels", return_value=[]), \
+                mock.patch.object(media, "find_creative_commons", return_value=[]), \
+                mock.patch.object(media, "brand_clip", return_value=Path("channel_name.mp4")), \
+                mock.patch.dict("os.environ", PIXABAY_API_KEY="k"), contextlib.redirect_stdout(io.StringIO()):
+            clips = media.download_backgrounds([story])
+        self.assertEqual([c["path"].name for c in clips[0]], ["channel_name.mp4"])
+        # It rolls on without cuts, also from one section to the next.
+        plan = render.clip_plan([(0, 4, clips[0]), (4, 20, clips[0])], 3.5, 600)
+        self.assertEqual(plan, [(Path("channel_name.mp4"), 0, 600)])
+
+    def test_short_announces_no_next_story(self):
+        check = generate_script._check_outro
+        check("പേജ് ഫോളോ ചെയ്യൂ. അപ്പോൾ ഒന്നുകൂടി കേട്ടോളൂ...", "x", False)
+        self.assertRaises(ValueError, check, "ഫോളോ ചെയ്യൂ. ഇനി അടുത്ത വിശേഷം കൂടി കേട്ടോളൂ...", "x", False)
+
     def test_relevance(self):
         self.assertEqual(media.relevance("electric car charging", "ev, electric car, charger"), 1)
         self.assertLess(media.relevance("artificial intelligence", "heart, lake, forest"), 0.5)

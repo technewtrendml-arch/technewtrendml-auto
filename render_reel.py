@@ -12,6 +12,7 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
+from brand_clip import BRAND_BACKGROUND, HANDLE, SIGN, is_brand
 from captions import TextArea, TextPainter, caption_layer, ink_text
 from common import (BULLETIN_FILE, REEL_FILE, ROOT, THUMBNAIL_FILE, WORK_DIR, PipelineError,
                     run_ffmpeg)
@@ -24,8 +25,7 @@ FPS = 30
 WHITE, YELLOW, CYAN, RED = (255, 255, 255), (255, 221, 51), (64, 214, 255), (200, 22, 40)
 OPEN_FILE = ROOT / "assets" / "anchor_base.png"  # mouth open
 CLOSED_FILE = ROOT / "assets" / "anchor_closed.png"
-BADGE, HANDLE = "BREAKING NEWS", "@technewtrendml"
-SIGN = ("TECH NEW", "TREND ML")  # the name of the channel on the glass sign behind the anchor
+BADGE = "BREAKING NEWS"
 BREATH_SECONDS = 4.5
 
 # ---- 9:16 reel. Positions were measured on anchor_base.png at this size.
@@ -153,6 +153,9 @@ def clip_plan(spans: list[tuple[float, float, list]], cut: float, frames: int) -
         edges = [begin + round((finish - begin) * i / count) for i in range(count + 1)]
         for index, (first, last) in enumerate(zip(edges, edges[1:])):
             clip = clips[index % len(clips)]["path"]
+            if plan and is_brand(clip) and plan[-1][0] == clip:
+                plan[-1] = (clip, plan[-1][1], plan[-1][2] + last - first)  # it rolls on without a cut
+                continue
             uses[clip] = uses.get(clip, -1) + 1
             plan.append((clip, uses[clip], last - first))
         begin = finish
@@ -434,7 +437,7 @@ def _cutaway_clips(cutaways: list[tuple], plan: list[tuple], clips: list[list[di
     for start, end, story in cutaways:
         first, last = round(start * FPS), round(end * FPS)
         busy = {plan[i][0] for i in on_screen[first:last]}
-        paths = [clip["path"] for clip in clips[story]]
+        paths = [clip["path"] for clip in clips[story] if not is_brand(clip["path"])]
         path = min([p for p in paths if p not in busy] or paths, key=lambda p: uses.get(p, 0))
         uses[path] = uses.get(path, 0) + 1
         result.append((path, uses[path] - 1, last - first))
@@ -470,7 +473,10 @@ def render_thumbnail(script: dict, clips: list[list[dict]]) -> Path:
     section = next(s for s in script["yt_script"]["sections"] if s["story"] is not None)
     clip = clips[section["story"]][0]["path"]
     shot = WORK_DIR / "thumbnail_shot.png"
-    run_ffmpeg("-ss", f"{_clip_seconds(clip) / 2:.2f}", "-i", clip, "-frames:v", 1, shot)
+    if is_brand(clip):
+        shot = BRAND_BACKGROUND  # without the words, which would stand behind the headline
+    else:
+        run_ffmpeg("-ss", f"{_clip_seconds(clip) / 2:.2f}", "-i", clip, "-frames:v", 1, shot)
     picture = ImageOps.fit(Image.open(shot).convert("RGB"), THUMBNAIL, Image.Resampling.LANCZOS)
     width, height = THUMBNAIL
     shade = np.tile((np.linspace(0.15, 1, height) ** 1.3 * 225).astype(np.uint8)[:, None], (1, width))
@@ -519,7 +525,9 @@ def render_bulletin(script: dict, parts: list[dict], clips: list[list[dict]]) ->
     plan = clip_plan(_spans(sections, clips, track), WIDE_CUT, count)
     video = _frames(_screen_video(plan, size, WIDE_CUT, "bulletin"), size)
     edges = [0.0, *track.section_starts[1:], track.seconds]
-    cutaways = cutaway_plan(sections, track.captions, edges)
+    # A story without footage of its own stays in the studio.
+    cutaways = [cutaway for cutaway in cutaway_plan(sections, track.captions, edges)
+                if not is_brand(clips[cutaway[2]][0]["path"])]
     full = _frames(_screen_video(_cutaway_clips(cutaways, plan, clips), WIDE, WIDE_CUT, "cutaway"),
                    WIDE) if cutaways else None
     story_at = np.full(count, -1)  # the story whose footage fills the screen, or -1

@@ -4,6 +4,7 @@
 The writer gives technical data in digits, so that they can be compared with the source first:
   text = to_digits(text, facts)    # before the check
   text = to_english(text, facts)   # after the check, for the voice
+  text = amounts_in_words(text)    # only in the request to the voice: 74,995 was read as "74, 995"
 """
 
 import re
@@ -53,6 +54,61 @@ def english(number: str) -> str:
     head, rest = value // 1000, value % 1000
     full = "തൗസൻഡ്" if value == 1000 else f"{english(str(head))} തൗസൻഡ്"
     return full + (f" {english(str(rest))}" if rest else "")
+
+
+def in_malayalam(value: int) -> str:
+    """74995 = എഴുപത്തിനാലായിരത്തി തൊള്ളായിരത്തി തൊണ്ണൂറ്റിയഞ്ച്."""
+    ones = "ഒന്ന് രണ്ട് മൂന്ന് നാല് അഞ്ച് ആറ് ഏഴ് എട്ട് ഒമ്പത്".split()
+    joined = "യൊന്ന് രണ്ട് മൂന്ന് നാല് യഞ്ച് യാറ് യേഴ് യെട്ട് യൊമ്പത്".split()
+    teens = ("പത്ത് പതിനൊന്ന് പന്ത്രണ്ട് പതിമൂന്ന് പതിനാല് പതിനഞ്ച് പതിനാറ് പതിനേഴ് പതിനെട്ട് "
+             "പത്തൊമ്പത്").split()
+    tens = "ഇരുപത് മുപ്പത് നാൽപത് അമ്പത് അറുപത് എഴുപത് എൺപത് തൊണ്ണൂറ്".split()
+    hundreds = "നൂറ് ഇരുനൂറ് മുന്നൂറ് നാനൂറ് അഞ്ഞൂറ് അറുനൂറ് എഴുനൂറ് എണ്ണൂറ് തൊള്ളായിരം".split()
+    thousands = ("ആയിരം രണ്ടായിരം മൂവായിരം നാലായിരം അയ്യായിരം ആറായിരം ഏഴായിരം എട്ടായിരം ഒമ്പതിനായിരം "
+                 "പതിനായിരം").split()
+    if value < 10:
+        return ones[value - 1]
+    if value < 20:
+        return teens[value - 10]
+    if value < 100:
+        full, rest = tens[value // 10 - 2], value % 10
+        if not rest:
+            return full
+        return (full + "റി" if full.endswith("റ്") else full + "തി") + joined[rest - 1]
+    for size, name in ((10_000_000, "കോടി"), (100_000, "ലക്ഷം")):
+        if value >= size:
+            head, rest = value // size, value % size
+            full = f"{'ഒരു' if head == 1 else in_malayalam(head)} {name}"
+            break
+    else:
+        size = 1000 if value >= 1000 else 100
+        head, rest = value // size, value % size
+        if size == 100:
+            full = hundreds[head - 1]
+        elif head <= 10:
+            full = thousands[head - 1]
+        else:
+            word = in_malayalam(head)  # നാല് = നാലായിരം, ഇരുപത് = ഇരുപതിനായിരം
+            full = word[:-1] + ("ിനായിരം" if word.endswith("ത്") else "ായിരം")
+    if not rest:
+        return full
+    start = full[:-1] + "ത്തി" if full.endswith("ം") else full + "റി" if full.endswith("റ്") else full
+    return f"{start} {in_malayalam(rest)}"
+
+
+def amounts_in_words(text: str) -> str:
+    """Amounts from 1000 as Malayalam words. Years stay digits, the voice reads them well."""
+    def say(match):
+        number, after = match.group(), match.string[match.end():]
+        plain = number.replace(",", "")
+        if "." in plain or int(plain) < 1000 or plain[0] == "0" or ("," not in number and len(plain) == 4
+                                                                    and plain[:2] in ("19", "20")):
+            return plain
+        if re.match(rf"-?{LETTER}", after):  # 5,000-ത്തിൽ: the ending belongs to the digits
+            return plain
+        return in_malayalam(int(plain))
+
+    return re.sub(r"(?<![\d.,])\d[\d,]*(?:\.\d+)?(?<!,)(?!\d)", say, text)
 
 
 def _malayalam_words() -> dict[str, str]:
