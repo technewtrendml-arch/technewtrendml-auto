@@ -10,9 +10,11 @@ import argparse
 import sys
 import time
 
+import telegram_notify as telegram
 from common import SCRIPT_FILE, PipelineError, setting, write_json
 from fetch_media import change_tempo, create_voice, download_backgrounds
-from fetch_news import fetch_news, radar_candidates, sync_history
+from fetch_news import (fetch_news, find_stream, live_events, radar_candidates, remember_event,
+                        sync_history)
 from generate_script import (SCRIPT_KEYS, Writer, find_breaking, generate_script,
                              write_breaking)
 from render_reel import render_bulletin, render_reel, render_thumbnail, video_seconds
@@ -61,9 +63,18 @@ def voice_for(script: dict, name: str) -> list[dict]:
     return parts
 
 
-def breaking_script(dry_run: bool) -> dict | None:
+def report_events(articles: list[dict], dry_run: bool) -> None:
+    """Tell the owner about big launches that can be covered live."""
+    if not dry_run and not telegram.connected():
+        return
+    for article in live_events(articles)[:3]:
+        print(f"LIVE EVENT: {article['title']}")
+        if not dry_run and telegram.send(telegram.event_message(article, find_stream(article))):
+            remember_event(article)
+
+
+def breaking_script(articles: list[dict], dry_run: bool) -> dict | None:
     """The script about a very big story, or None. Usually ends before any AI is used."""
-    articles = fetch_news()
     candidates = radar_candidates(articles)
     print(f"Radar: {len(articles)} fresh stories, {len(candidates)} to judge")
     if not candidates:
@@ -116,7 +127,11 @@ def main() -> int:
     parser.add_argument("--mode", choices=list(MODES), default="both", help="what to make")
     options = parser.parse_args()
     names = MODES[options.mode]
+    watching = options.mode == "breaking_watch"
     try:
+        if watching:  # before the checks below: a message is useful even when no video can go out
+            articles = fetch_news()
+            report_events(articles, options.dry_run)
         # Fail before the slow work if a key is missing.
         for key in ("GEMINI_API_KEY", "PIXABAY_API_KEY"):
             setting(key)
@@ -128,8 +143,7 @@ def main() -> int:
                 return 0
             raise PipelineError("No account for this video is connected. Run auth_youtube.py or "
                                 "upload_reel.py --setup, or add --dry-run")
-        watching = options.mode == "breaking_watch"
-        script = breaking_script(options.dry_run) if watching else news_script(names)
+        script = breaking_script(articles, options.dry_run) if watching else news_script(names)
         if not script:
             return 0
         names = [name for name in names if SCRIPT_KEYS[name] in script]
@@ -139,17 +153,22 @@ def main() -> int:
     except PipelineError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
-    failed = False
+    failed, posted, links = False, False, []
     for name in names:
         for platform, upload in UPLOADS[name].items():
             if platform not in platforms:
                 print(f"The {name} is not uploaded to {platform}: not connected or over its limit.")
                 continue
             try:  # a problem with one platform must not stop the other
-                upload(script, options.dry_run)
+                link = upload(script, options.dry_run)
+                posted = True
+                links += [link] if link else []
             except PipelineError as error:
                 print(f"ERROR ({name}, {platform}): {error}", file=sys.stderr)
                 failed = True
+    if watching and posted and not options.dry_run and telegram.connected():
+        story = script["stories"][0]
+        telegram.send(telegram.breaking_message(story, links, find_stream(story)))
     return int(failed)
 
 

@@ -109,6 +109,13 @@ BIG_EVENTS = re.compile(r"\b(launch(es|ed)?|unveil(s|ed)?|announc(es|ed)|introdu
                         r"releas(es|ed)|reveals?|debuts?|official|recalls?|hack(s|ed|ers)?|"
                         r"breach(es|ed)?|zero-day|cyber\w*|ransomware|outage|bans?|banned|"
                         r"acquires?|explo(des|ded|sion)|lands?|landed|crash(es|ed)?)\b", re.I)
+# Launches that are shown live, for a message on Telegram.
+EVENT_MAKERS = re.compile(r"\b(apple|iphone|wwdc|samsung|galaxy|byd|xiaomi|google|pixel|spacex|starship|"
+                          r"isro)\b", re.I)
+EVENT_WORDS = re.compile(r"\b(how to watch|where to watch|watch .{0,60}\blive|live ?stream(s|ed|ing)?|"
+                         r"live ?blog|keynote|unpacked|launch event)\b", re.I)
+YOUTUBE_LINK = re.compile(r"(?:youtube(?:-nocookie)?\.com/(?:watch\?v=|live/|embed/)|youtu\.be/)"
+                          r"([\w-]{11})(?![\w-])", re.A)
 RADAR_HOURS = 3  # older stories belong to the normal bulletins
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 MAX_AGE_SECONDS = 43_200
@@ -303,10 +310,38 @@ def remember_judged(articles: list[dict]) -> None:
 
 def radar_candidates(articles: list[dict]) -> list[dict]:
     """Very fresh headlines with a big name and an event that the radar has not judged yet."""
-    seen = {item["url"] for item in _radar_state()}
+    seen = {item["url"] for item in _radar_state() if "event" not in item}
     return [a for a in articles if a["age_hours"] <= RADAR_HOURS and a["readable"]
             and not a["unconfirmed"] and plain_url(a["url"]) not in seen
             and BIG_NAMES.search(a["title"]) and BIG_EVENTS.search(a["title"])]
+
+
+def live_events(articles: list[dict]) -> list[dict]:
+    """Launches with a live stream that were not reported yet, every event once."""
+    known, found = [item["event"] for item in _radar_state() if "event" in item], []
+    for article in articles:
+        title = article["title"]
+        if (article["readable"] and not article["unconfirmed"] and EVENT_MAKERS.search(title)
+                and EVENT_WORDS.search(title) and not any(same_story(title, old) for old in known)):
+            known.append(title)
+            found.append(article)
+    return found
+
+
+def remember_event(article: dict) -> None:
+    write_json(RADAR_FILE, _radar_state() + [{"url": plain_url(article["url"]), "time": time.time(),
+                                             "event": article["title"]}])
+
+
+def find_stream(article: dict) -> str:
+    """The first YouTube video on the page of a story, or "". Only its id is taken over, because
+    the address ends up in a command."""
+    try:
+        page = requests.get(article["url"], timeout=25, headers=HEADERS)
+    except requests.RequestException:
+        return ""
+    match = YOUTUBE_LINK.search(page.text) if page.ok else None
+    return f"https://www.youtube.com/watch?v={match[1]}" if match else ""
 
 
 def other_sources(article: dict) -> list[str]:

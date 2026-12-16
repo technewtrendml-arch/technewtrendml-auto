@@ -11,7 +11,7 @@ import json
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -34,6 +34,9 @@ MAX_DESCRIPTION_BYTES, MAX_TAG_CHARACTERS = 4900, 450
 RETRIES, RETRY_WAIT = 6, 10
 # An upload is counted as 1,600 of the 10,000 free units a day, so six fit.
 DAILY_UPLOADS = 6
+INDIA = ZoneInfo("Asia/Kolkata")
+# A start that is hours late must not wait for the same time tomorrow: the news would be old.
+MAX_WAIT, MIN_WAIT = timedelta(hours=2), timedelta(minutes=3)
 QUOTA_ZONE = ZoneInfo("America/Los_Angeles")  # Google starts a new quota day at midnight there
 
 
@@ -42,6 +45,19 @@ def uploads_today(now: datetime | None = None) -> int:
     return len({item["media_id"] for item in load_posted()
                 if item.get("platform", "").startswith("youtube")
                 and datetime.fromisoformat(item["posted_at"]).astimezone(QUOTA_ZONE).date() == today})
+
+
+def publish_at(now: datetime | None = None) -> str | None:
+    """The moment for YouTube to publish, from PUBLISH_TIME (07:00, Indian time).
+    None: there is no fixed time, or it is already over, so the video goes out at once."""
+    clock = setting("PUBLISH_TIME", False)
+    if not clock:
+        return None
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", clock):
+        raise PipelineError("PUBLISH_TIME must look like 07:00")
+    now = (now or datetime.now(INDIA)).astimezone(INDIA)
+    target = now.replace(hour=int(clock[:2]), minute=int(clock[3:]), second=0, microsecond=0)
+    return target.isoformat() if MIN_WAIT <= target - now <= MAX_WAIT else None
 
 
 def chapters(sections: list[dict], starts: list[float], total: float) -> list[str]:
@@ -102,12 +118,16 @@ def build_details(script: dict, short: bool = False) -> dict:
     privacy = setting("YOUTUBE_PRIVACY", False) or "private"
     if privacy not in ("private", "unlisted", "public"):
         raise PipelineError("YOUTUBE_PRIVACY must be private, unlisted or public")
+    # YouTube only accepts a time for a private video, and makes it public itself at that moment.
+    # With YOUTUBE_PRIVACY=private or unlisted nothing is ever made public.
+    moment = publish_at() if privacy == "public" and not script.get("breaking") else None
+    timing = {"privacyStatus": "private", "publishAt": moment} if moment else {"privacyStatus": privacy}
     return {
         "snippet": {"title": bulletin["title"][:100],
                     "description": f"{_shorten(text, room)}\n\n{hashtags}",
                     "tags": tags, "categoryId": SCIENCE_AND_TECHNOLOGY,
                     "defaultLanguage": "ml", "defaultAudioLanguage": "ml"},
-        "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False,
+        "status": {**timing, "selfDeclaredMadeForKids": False,
                    "containsSyntheticMedia": True},  # script, voice and presenter are AI
     }
 
@@ -221,27 +241,30 @@ def _set_thumbnail(video_id: str, token: str) -> None:
               f"or add {THUMBNAIL_FILE.name} in YouTube Studio")
 
 
-def upload_bulletin(script: dict, dry_run: bool) -> None:
-    _upload(script, dry_run, False)
+def upload_bulletin(script: dict, dry_run: bool) -> str | None:
+    return _upload(script, dry_run, False)
 
 
-def upload_short(script: dict, dry_run: bool) -> None:
-    _upload(script, dry_run, True)
+def upload_short(script: dict, dry_run: bool) -> str | None:
+    return _upload(script, dry_run, True)
 
 
-def _upload(script: dict, dry_run: bool, short: bool) -> None:
+def _upload(script: dict, dry_run: bool, short: bool) -> str | None:
+    """Upload one video and give its address."""
     key, file, platform = (("ig_script", REEL_FILE, "youtube_short") if short
                            else ("yt_script", BULLETIN_FILE, "youtube"))
     if key not in script or not file.exists():
         raise PipelineError("There is no video yet. Run: python main.py --dry-run")
     details = build_details(script, short)
+    status = details["status"]
+    shown = f"public at {status['publishAt']}" if "publishAt" in status else status["privacyStatus"]
     stories = shown_stories(script, key) if short else script["stories"]
     if dry_run:
         snippet = details["snippet"]
         print(f"DRY RUN: nothing was uploaded to YouTube.\nVideo: {file}\n"
-              f"Title: {snippet['title']}\nPrivacy: {details['status']['privacyStatus']}\n"
+              f"Title: {snippet['title']}\nPrivacy: {shown}\n"
               f"Tags: {', '.join(snippet['tags'])}\nDescription:\n{snippet['description']}")
-        return
+        return None
     if already_posted(stories, platform):
         raise PipelineError("These stories were already uploaded to YouTube")
     if uploads_today() >= DAILY_UPLOADS:
@@ -260,7 +283,8 @@ def _upload(script: dict, dry_run: bool, short: bool) -> None:
     record_posted(stories, platform, video_id)
     if not short:
         _set_thumbnail(video_id, token)
-    print(f"Uploaded: https://youtu.be/{video_id} ({details['status']['privacyStatus']})")
+    print(f"Uploaded: https://youtu.be/{video_id} ({shown})")
+    return f"https://youtu.be/{video_id}"
 
 
 def main() -> int:

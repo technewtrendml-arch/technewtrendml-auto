@@ -31,6 +31,7 @@ import main as pipeline
 import render_reel as render
 import screen_text
 import soundtrack
+import telegram_notify as telegram
 import upload_reel as up
 import upload_youtube as yt
 from fetch_news import parse_feed, same_story
@@ -566,6 +567,30 @@ class YouTube(unittest.TestCase):
         self.assertEqual(details["status"]["privacyStatus"], "private")
         self.assertTrue(details["status"]["containsSyntheticMedia"])
 
+    def test_publishing_time(self):
+        def at(clock, hour, minute):
+            with mock.patch.dict("os.environ", PUBLISH_TIME=clock):
+                return yt.publish_at(datetime(2026, 12, 17, hour, minute, tzinfo=yt.INDIA))
+
+        self.assertEqual(at("07:00", 6, 40), "2026-12-17T07:00:00+05:30")
+        self.assertEqual(at("18:00", 17, 15), "2026-12-17T18:00:00+05:30")
+        for late in ((6, 58), (7, 0), (7, 20)):  # out at once, not tomorrow
+            self.assertIsNone(at("07:00", *late))
+        self.assertIsNone(at("22:00", 0, 30))  # the run of yesterday evening, hours late
+        self.assertIsNone(at("", 6, 40))
+        with self.assertRaises(yt.PipelineError):
+            at("7 AM", 6, 40)
+
+    def test_only_public_videos_get_a_publishing_time(self):
+        moment = "2026-12-17T07:00:00+05:30"
+        for privacy, breaking, wanted in (("public", False, ("private", moment)), ("public", True, ("public", None)),
+                                          ("private", False, ("private", None)), ("", False, ("private", None))):
+            with self.subTest(privacy=privacy, breaking=breaking), \
+                    mock.patch.object(yt, "publish_at", return_value=moment), \
+                    mock.patch.dict("os.environ", YOUTUBE_PRIVACY=privacy):
+                status = yt.build_details({**self.script, "breaking": breaking})["status"]
+                self.assertEqual((status["privacyStatus"], status.get("publishAt")), wanted)
+
     def upload(self, drop, how="upload_bulletin", platform="youtube"):
         FakeYouTube.drop, FakeYouTube.received, FakeYouTube.log = drop, b"", []
         server = HTTPServer(("127.0.0.1", 0), FakeYouTube)
@@ -624,6 +649,54 @@ class YouTube(unittest.TestCase):
 
     def test_upload_continues_after_a_break(self):
         self.upload(drop=True)
+
+
+class Telegram(unittest.TestCase):
+    KEYS = {"TELEGRAM_BOT_TOKEN": "1:SECRET", "TELEGRAM_CHAT_ID": "5"}
+
+    def test_silent_without_settings(self):
+        with mock.patch.dict("os.environ", {**self.KEYS, "TELEGRAM_BOT_TOKEN": ""}), \
+                mock.patch.object(requests, "post") as post:
+            self.assertFalse(telegram.send("x"))
+        post.assert_not_called()
+
+    def test_problem_is_reported_without_the_token(self):
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", self.KEYS), contextlib.redirect_stdout(out), \
+                mock.patch.object(requests, "post", side_effect=requests.ConnectionError("/bot1:SECRET/")):
+            self.assertFalse(telegram.send("x"))
+        self.assertIn("did not answer", out.getvalue())
+        self.assertNotIn("SECRET", out.getvalue())
+
+    def test_every_live_event_is_reported_once(self):
+        def article(title, **more):
+            return {"title": title, "url": "https://x.example/" + title[:9], "source": "S", "readable": True,
+                    "unconfirmed": False, **more}
+
+        news = [article("How to watch Samsung Galaxy Unpacked 2027 launch event"),
+                article("Samsung Galaxy Unpacked 2027: how to watch the event"),
+                article("Watch SpaceX launch Starship flight 14 live"), article("Samsung launches a new fridge"),
+                article("Nintendo livestream tonight"), article("Apple keynote leak", unconfirmed=True)]
+        page = SimpleNamespace(ok=True, text='<iframe src="https://www.youtube.com/embed/abcdefghi_1?x=1">')
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict("os.environ", self.KEYS), \
+                mock.patch.object(fetch_news, "RADAR_FILE", Path(folder, "r.json")), \
+                mock.patch.object(requests, "get", return_value=page), \
+                mock.patch.object(requests, "post", return_value=SimpleNamespace(json=lambda: {"ok": True})) as post, \
+                contextlib.redirect_stdout(io.StringIO()):
+            pipeline.report_events(news, True)
+            post.assert_not_called()  # a dry run tells nobody
+            pipeline.report_events(news, False)
+            pipeline.report_events(news, False)
+        sent = [call.kwargs["json"]["text"] for call in post.call_args_list]
+        self.assertEqual(len(sent), 2)
+        self.assertIn('python live_watchalong.py --url "https://www.youtube.com/watch?v=abcdefghi_1"', sent[0])
+        self.assertIn("Starship", sent[1])
+
+    def test_only_a_real_video_id_gets_into_the_command(self):
+        for text, wanted in (("youtu.be/abcdefghijk", "https://www.youtube.com/watch?v=abcdefghijk"),
+                             ('youtube.com/watch?v=abc";calc', ""), ("youtube.com/@apple", "")):
+            with mock.patch.object(requests, "get", return_value=SimpleNamespace(ok=True, text=text)):
+                self.assertEqual(fetch_news.find_stream({"url": "x"}), wanted)
 
 
 class YouTubeSignIn(unittest.TestCase):

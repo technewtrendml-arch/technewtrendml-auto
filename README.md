@@ -82,13 +82,17 @@ App secret, ടോക്കൺ എന്നിവ ആർക്കും കൊ�
 - YouTube Studio-യിൽ ലൈവിന്റെ "Altered content" എന്നത് Yes ആക്കുക.
 
 ## GitHub Actions (`auto_reels.yml`)
-| IST | എന്ത് |
-|---|---|
-| 6:45 AM, 5:45 PM | ബുള്ളറ്റിൻ |
-| 8:45 AM, 10:45 AM, 7:45 PM, 9:45 PM | ഷോർട്ട് |
-| ഓരോ അര മണിക്കൂറിലും | റഡാർ (`LIVE_UPLOAD`, `BREAKING_WATCH` രണ്ടും `true` എങ്കിൽ മാത്രം) |
+| റൺ തുടങ്ങുന്നത് (IST) | YouTube-ൽ public ആകുന്നത് | എന്ത് |
+|---|---|---|
+| 6:15 AM, 5:15 PM | 7:00 AM, 6:00 PM | ബുള്ളറ്റിൻ |
+| 8:30 AM, 10:30 AM, 7:30 PM, 9:30 PM | 9:00 AM, 11:00 AM, 8:00 PM, 10:00 PM | ഷോർട്ട് |
+| ഓരോ അര മണിക്കൂറിലും | ഉടൻ | റഡാർ (`LIVE_UPLOAD`, `BREAKING_WATCH` രണ്ടും `true` എങ്കിൽ മാത്രം) |
 
 - Secrets: `.env`-ലെ അതേ പേരുകളും `YOUTUBE_TOKEN_JSON`-ഉം. `assets/news_theme.*` റെപ്പോയിൽ ചേർക്കുക.
-- Variable `LIVE_UPLOAD` = `true` ആക്കുന്നതുവരെ ഒന്നും പോസ്റ്റ് ചെയ്യില്ല. `YOUTUBE_PRIVACY`: `private`, `unlisted`, `public`.
+- Variable `LIVE_UPLOAD` = `true` ആക്കുന്നതുവരെ ഒന്നും പോസ്റ്റ് ചെയ്യില്ല. ആക്കിയാൽ ഷെഡ്യൂൾ വീഡിയോകൾ public ആകും; `YOUTUBE_PRIVACY` = `private` ചേർത്താൽ ആകില്ല.
+- വീഡിയോ നേരത്തെ private ആയി അപ്‌ലോഡ് ചെയ്യും, `publishAt` സമയത്ത് YouTube അത് public ആക്കും. റൺ വൈകി ആ സമയം കഴിഞ്ഞാൽ ഉടൻ public ആകും.
+- YouTube API audit കഴിയാത്ത Google പ്രോജക്ടിൽ നിന്നുള്ള വീഡിയോകൾ YouTube private ആയി പൂട്ടും: https://support.google.com/youtube/contact/yt_api_form
+- Instagram-ന് സമയം നിശ്ചയിക്കാനാവില്ല; വീഡിയോ തീർന്നാലുടൻ പോകും.
+- Telegram: secrets `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. കിട്ടുന്ന വിധം `telegram_notify.py`-ൽ. Apple, Samsung, BYD, Xiaomi, Google, SpaceX, ISRO ലൈവ് ഇവന്റുകളും ബ്രേക്കിംഗ് വീഡിയോകളും റഡാർ അറിയിക്കും.
 - YouTube-ലേക്ക് ദിവസം പരമാവധി 6 വീഡിയോ. അതുകഴിഞ്ഞാൽ Instagram മാത്രം തുടരും.
 - private റെപ്പോയുടെ സൗജന്യ മിനിറ്റിന് മാസപരിധിയുണ്ട്; ദിവസം 6 വീഡിയോയും റഡാറും അതിൽ ഒതുങ്ങില്ല. public റെപ്പോയ്ക്ക് പരിധിയില്ല, പക്ഷേ കോഡും അവതാരകന്റെ ചിത്രവും മ്യൂസിക്കും എല്ലാവർക്കും കാണാം.
