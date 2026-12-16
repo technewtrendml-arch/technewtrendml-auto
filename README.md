@@ -84,8 +84,8 @@ App secret, ടോക്കൺ എന്നിവ ആർക്കും കൊ�
 ## GitHub Actions (`auto_reels.yml`)
 | IST | എന്ത് |
 |---|---|
-| 6:47 AM, 5:47 PM | ബുള്ളറ്റിൻ |
-| 8:47 AM, 10:47 AM, 7:47 PM, 9:47 PM | ഷോർട്ട് |
+| 6:45 AM, 5:45 PM | ബുള്ളറ്റിൻ |
+| 8:45 AM, 10:45 AM, 7:45 PM, 9:45 PM | ഷോർട്ട് |
 | ഓരോ അര മണിക്കൂറിലും | റഡാർ (`LIVE_UPLOAD`, `BREAKING_WATCH` രണ്ടും `true` എങ്കിൽ മാത്രം) |
 
 - Secrets: `.env`-ലെ അതേ പേരുകളും `YOUTUBE_TOKEN_JSON`-ഉം. `assets/news_theme.*` റെപ്പോയിൽ ചേർക്കുക.

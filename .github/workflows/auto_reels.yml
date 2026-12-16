@@ -6,13 +6,13 @@ name: Auto reels
 # Only accounts whose secrets are set get an upload.
 on:
   schedule: # UTC; India is 5:30 ahead
-    - cron: "17 1 * * *" # bulletin, 6:47 AM IST
-    - cron: "17 3 * * *" # short, 8:47 AM IST
-    - cron: "17 5 * * *" # short, 10:47 AM IST
-    - cron: "17 12 * * *" # bulletin, 5:47 PM IST
-    - cron: "17 14 * * *" # short, 7:47 PM IST
-    - cron: "17 16 * * *" # short, 9:47 PM IST
-    - cron: "7,37 * * * *" # breaking news radar
+    - cron: "15 1 * * *" # bulletin, 6:45 AM IST, meant for 7:00
+    - cron: "15 3 * * *" # short, 8:45 AM IST, meant for 9:00
+    - cron: "15 5 * * *" # short, 10:45 AM IST, meant for 11:00
+    - cron: "15 12 * * *" # bulletin, 5:45 PM IST, meant for 6:00
+    - cron: "15 14 * * *" # short, 7:45 PM IST, meant for 8:00
+    - cron: "15 16 * * *" # short, 9:45 PM IST, meant for 10:00
+    - cron: "*/30 * * * *" # breaking news radar
   workflow_dispatch:
     inputs:
       mode:
@@ -31,12 +31,12 @@ permissions:
 # The radar has its own line: a waiting run is dropped when a newer one arrives, and it must
 # never push a bulletin out of the line.
 concurrency:
-  group: auto-reels-${{ (github.event.schedule == '7,37 * * * *' || inputs.mode == 'breaking_watch') && 'radar' || 'videos' }}
+  group: auto-reels-${{ (github.event.schedule == '*/30 * * * *' || inputs.mode == 'breaking_watch') && 'radar' || 'videos' }}
   cancel-in-progress: false
 
 jobs:
   videos:
-    if: github.event.schedule != '7,37 * * * *' || (vars.LIVE_UPLOAD == 'true' && vars.BREAKING_WATCH == 'true')
+    if: github.event.schedule != '*/30 * * * *' || (vars.LIVE_UPLOAD == 'true' && vars.BREAKING_WATCH == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -76,7 +76,7 @@ jobs:
           path: fonts
           key: fonts-${{ hashFiles('captions.py') }}
       - name: Keep the memory of the radar
-        if: github.event.schedule == '7,37 * * * *' || inputs.mode == 'breaking_watch'
+        if: github.event.schedule == '*/30 * * * *' || inputs.mode == 'breaking_watch'
         uses: actions/cache@v4
         with:
           path: radar_state.json
@@ -86,9 +86,9 @@ jobs:
       - name: Choose the mode
         run: |
           case "$SCHEDULE" in
-            "17 1 * * *"|"17 12 * * *") mode=bulletin ;;
-            "17 3 * * *"|"17 5 * * *"|"17 14 * * *"|"17 16 * * *") mode=short ;;
-            "7,37 * * * *") mode=breaking_watch ;;
+            "15 1 * * *"|"15 12 * * *") mode=bulletin ;;
+            "15 3 * * *"|"15 5 * * *"|"15 14 * * *"|"15 16 * * *") mode=short ;;
+            "*/30 * * * *") mode=breaking_watch ;;
             *) mode="$CHOSEN" ;;
           esac
           echo "MODE=$mode" >> "$GITHUB_ENV"
