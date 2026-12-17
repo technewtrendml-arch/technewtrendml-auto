@@ -10,12 +10,13 @@ import getpass
 import json
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 import requests
 from dotenv import set_key
 
 from common import REEL_FILE, ROOT, SCRIPT_FILE, PipelineError, setting
-from fetch_news import already_posted, record_posted
+from fetch_news import already_posted, load_posted, record_posted
 
 API_VERSION = "v27.0"
 GRAPH_URL = f"https://graph.facebook.com/{API_VERSION}"
@@ -23,6 +24,8 @@ UPLOAD_URL = f"https://rupload.facebook.com/ig-api-upload/{API_VERSION}"
 # Meta asks for at most one status check a minute, for no more than five minutes.
 STATUS_CHECKS, STATUS_WAIT = 5, 60
 CAPTION_LIMIT = 2200
+DAILY_REELS = 1  # a new account that posts many videos a day can look like spam
+INDIA = timezone(timedelta(hours=5, minutes=30))
 
 
 class ApiError(PipelineError):
@@ -55,6 +58,13 @@ def _call(method: str, url: str, token: str = "", scheme: str = "Bearer", **opti
         raise ApiError(f"Meta answered: {message} (code {problem.get('code')})")
     detail = (data.get("debug_info") or {}).get("message", "")
     raise ApiError(f"Meta answered with HTTP {response.status_code}. {detail}".strip())
+
+
+def reels_today(now: datetime | None = None) -> int:
+    today = (now or datetime.now(INDIA)).astimezone(INDIA).date()
+    return len({item["posted_at"] for item in load_posted()
+                if item.get("platform", "instagram") == "instagram"
+                and datetime.fromisoformat(item["posted_at"]).astimezone(INDIA).date() == today})
 
 
 def check_connection(user_id: str, token: str) -> str:
@@ -167,6 +177,8 @@ def upload_reel(script: dict, dry_run: bool) -> str | None:
             if s["story"] is not None]
     if already_posted(used, "instagram"):
         raise PipelineError("These stories were already posted")
+    if reels_today() >= DAILY_REELS:
+        raise PipelineError(f"Instagram already got {DAILY_REELS} reel today, the limit of this project")
     user_id, token = setting("IG_USER_ID"), setting("IG_ACCESS_TOKEN")
     container = _call("POST", f"{GRAPH_URL}/{user_id}/media", token, json={
         "media_type": "REELS", "upload_type": "resumable", "caption": caption,

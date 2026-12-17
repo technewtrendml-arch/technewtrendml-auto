@@ -18,7 +18,7 @@ from fetch_news import (fetch_news, find_stream, live_events, radar_candidates, 
 from generate_script import (SCRIPT_KEYS, Writer, find_breaking, generate_script,
                              write_breaking)
 from render_reel import render_bulletin, render_reel, render_thumbnail, video_seconds
-from upload_reel import upload_reel
+from upload_reel import DAILY_REELS, reels_today, upload_reel
 from upload_youtube import (DAILY_UPLOADS, chapters, saved_token, upload_bulletin, upload_short,
                             uploads_today)
 
@@ -34,7 +34,10 @@ def open_platforms() -> list[str]:
     """Connected accounts that can take a video now."""
     result = []
     if all(setting(key, False) for key in ("IG_USER_ID", "IG_ACCESS_TOKEN")):
-        result.append("Instagram")
+        if reels_today() < DAILY_REELS:
+            result.append("Instagram")
+        else:
+            print(f"Instagram already got {DAILY_REELS} reel today, the limit of this project.")
     if saved_token():
         if uploads_today() < DAILY_UPLOADS:
             result.append("YouTube")
@@ -139,7 +142,7 @@ def main() -> int:
         platforms = ["Instagram", "YouTube"] if options.dry_run else open_platforms()
         names = [name for name in names if set(UPLOADS[name]) & set(platforms)]
         if not names:
-            if saved_token() and uploads_today() >= DAILY_UPLOADS:
+            if reels_today() >= DAILY_REELS or saved_token() and uploads_today() >= DAILY_UPLOADS:
                 print("No account can take this video today, so it is not made.")
                 return 0
             raise PipelineError("No account for this video is connected. Run auth_youtube.py or "

@@ -92,7 +92,7 @@ App secret, ടോക്കൺ എന്നിവ ആർക്കും കൊ�
 - ഷെഡ്യൂൾ ചെയ്ത അപ്‌ലോഡുകളും ബ്രേക്കിംഗ് റഡാറും സ്വയമേവ ഓണാണ്. നിർത്താൻ Repository Variable `LIVE_UPLOAD` = `false` (അല്ലെങ്കിൽ റഡാർ മാത്രം നിർത്താൻ `BREAKING_WATCH` = `false`) ചേർക്കുക; വീഡിയോകൾ private ആയി നിർത്താൻ `YOUTUBE_PRIVACY` = `private`.
 - വീഡിയോ നേരത്തെ private ആയി അപ്‌ലോഡ് ചെയ്യും, `publishAt` സമയത്ത് YouTube അത് public ആക്കും. റൺ വൈകി ആ സമയം കഴിഞ്ഞാൽ ഉടൻ public ആകും.
 - YouTube API audit കഴിയാത്ത Google പ്രോജക്ടിൽ നിന്നുള്ള വീഡിയോകൾ YouTube private ആയി പൂട്ടും: https://support.google.com/youtube/contact/yt_api_form
-- Instagram-ന് സമയം നിശ്ചയിക്കാനാവില്ല; വീഡിയോ തീർന്നാലുടൻ പോകും.
+- Instagram-ന് സമയം നിശ്ചയിക്കാനാവില്ല; വീഡിയോ തീർന്നാലുടൻ പോകും. ദിവസം ഒരു റീൽ മാത്രം (`upload_reel.py`-ലെ `DAILY_REELS`).
 - സ്ക്രിപ്റ്റ് എഴുതാൻ ഒരൊറ്റ `GEMINI_API_KEY`. Gemini തിരക്കിലായാൽ അതേ കീയിൽ Gemma 4 (സൗജന്യം). വേണമെങ്കിൽ സൗജന്യ, കാർഡ് ആവശ്യമില്ലാത്ത `OPENROUTER_API_KEY` (ദിവസം 50 request, `:free` മാത്രം) അല്ലെങ്കിൽ `GROQ_API_KEY` (Groq free tier) ചേർക്കാം; ഇവ എഴുതാൻ മാത്രം, വസ്തുതാ പരിശോധനയ്ക്കല്ല.
 - Telegram: secrets `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. കിട്ടുന്ന വിധം `telegram_notify.py`-ൽ. Apple, Samsung, BYD, Xiaomi, Google, SpaceX, ISRO ലൈവ് ഇവന്റുകളും ബ്രേക്കിംഗ് വീഡിയോകളും റഡാർ അറിയിക്കും.
 - YouTube-ലേക്ക് ദിവസം പരമാവധി 6 വീഡിയോ. അതുകഴിഞ്ഞാൽ Instagram മാത്രം തുടരും.

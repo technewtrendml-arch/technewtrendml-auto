@@ -590,6 +590,18 @@ class Upload(unittest.TestCase):
         with self.assertRaisesRegex(up.PipelineError, "already posted"):
             self.run_upload([])
 
+    def test_one_reel_a_day(self):
+        items = [{"platform": name, "media_id": "1", "posted_at": when} for name, when in (
+            ("instagram", "2026-12-16T18:00:00+00:00"),  # 11:30 PM in India
+            ("instagram", "2026-12-16T19:00:00+00:00"),  # half past midnight
+            ("youtube", "2026-12-16T20:00:00+00:00"))]
+        with mock.patch.object(up, "load_posted", return_value=items):
+            self.assertEqual(up.reels_today(datetime(2026, 12, 17, 6, tzinfo=timezone.utc)), 1)
+        with mock.patch.object(up, "reels_today", return_value=1), \
+                self.assertRaisesRegex(up.PipelineError, "already got 1"):
+            self.run_upload([])
+        self.assertEqual(FakeMeta.log, [])
+
     def test_rejected_video_is_not_published_or_recorded(self):
         with self.assertRaisesRegex(up.PipelineError, "rejected"):
             self.run_upload(["ERROR"])
