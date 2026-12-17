@@ -50,7 +50,9 @@
 അപ്‌ലോഡ് ചെയ്ത വാർത്തകളുടെ URL-ഉം തലക്കെട്ടും `posted_history.json`-ൽ ചേരും. അടുത്ത റണ്ണിൽ അതേ വാർത്ത, മറ്റൊരു പ്രസിദ്ധീകരണത്തിൽ വന്നാലും, ഒഴിവാക്കാൻ എഡിറ്റർ AI-ക്കും ഈ ലിസ്റ്റ് കൊടുക്കും. ഡ്രൈ-റൺ ഇതിൽ ചേരില്ല.
 
 ## Instagram കണക്ട് ചെയ്യാൻ
-Facebook പേജുമായി ബന്ധിപ്പിച്ച professional അക്കൗണ്ട് വേണം. `instagram_basic`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement` അനുമതിയുള്ള ടോക്കൺ Graph API Explorer-ൽ നിന്ന് എടുത്ത് `upload_reel.py --setup` ഓടിക്കുക. കണക്ട് ചെയ്തിട്ടില്ലെങ്കിൽ റീൽ ഉണ്ടാക്കും, അപ്‌ലോഡ് ചെയ്യില്ല.
+**എളുപ്പവഴി (Composio, സൗജന്യ പ്ലാൻ):** [platform.composio.dev](https://platform.composio.dev)-ൽ Instagram അക്കൗണ്ട് കണക്ട് ചെയ്ത്, project API key `COMPOSIO_API_KEY` എന്ന പേരിൽ GitHub secret ആയി ചേർക്കുക. @technewtrendml അല്ലാത്ത ഒരു അക്കൗണ്ടിലേക്കും പോസ്റ്റ് ചെയ്യില്ല. Instagram-ന് വീഡിയോ എടുക്കാൻ ഈ repository-യിൽ ഒരു താൽക്കാലിക ബ്രാഞ്ച് ഉണ്ടാക്കി ഉടൻ മായ്ക്കും (repository public ആയിരിക്കണം).
+
+**Facebook പേജ് വഴി:** Facebook പേജുമായി ബന്ധിപ്പിച്ച professional അക്കൗണ്ട് വേണം. `instagram_basic`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement` അനുമതിയുള്ള ടോക്കൺ Graph API Explorer-ൽ നിന്ന് എടുത്ത് `upload_reel.py --setup` ഓടിക്കുക. കണക്ട് ചെയ്തിട്ടില്ലെങ്കിൽ റീൽ ഉണ്ടാക്കും, അപ്‌ലോഡ് ചെയ്യില്ല.
 
 App secret, ടോക്കൺ എന്നിവ ആർക്കും കൊടുക്കരുത്.
 

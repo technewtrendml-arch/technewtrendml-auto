@@ -18,7 +18,7 @@ from fetch_news import (fetch_news, find_stream, live_events, radar_candidates, 
 from generate_script import (SCRIPT_KEYS, Writer, find_breaking, generate_script,
                              write_breaking)
 from render_reel import render_bulletin, render_reel, render_thumbnail, video_seconds
-from upload_reel import DAILY_REELS, reels_today, upload_reel
+from upload_reel import DAILY_REELS, connected, reels_today, upload_reel
 from upload_youtube import (DAILY_UPLOADS, chapters, saved_token, upload_bulletin, upload_short,
                             uploads_today)
 
@@ -33,7 +33,7 @@ MODES = {"both": ["reel", "bulletin"], "bulletin": ["bulletin"], "short": ["reel
 def open_platforms() -> list[str]:
     """Connected accounts that can take a video now."""
     result = []
-    if all(setting(key, False) for key in ("IG_USER_ID", "IG_ACCESS_TOKEN")):
+    if connected():
         if reels_today() < DAILY_REELS:
             result.append("Instagram")
         else:

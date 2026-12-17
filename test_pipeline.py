@@ -560,7 +560,8 @@ class Upload(unittest.TestCase):
             with mock.patch.multiple(up, GRAPH_URL=base + "/g", UPLOAD_URL=base + "/up",
                                      STATUS_WAIT=0, REEL_FILE=self.reel), \
                     mock.patch.object(fetch_news, "POSTED_FILE", self.posted), \
-                    mock.patch.dict("os.environ", IG_USER_ID="U1", IG_ACCESS_TOKEN="TOKEN"), \
+                    mock.patch.dict("os.environ", COMPOSIO_API_KEY="", IG_USER_ID="U1",
+                                    IG_ACCESS_TOKEN="TOKEN"), \
                     contextlib.redirect_stdout(out):
                 up.upload_reel(self.script, dry_run)
         finally:
@@ -620,6 +621,78 @@ class Upload(unittest.TestCase):
     def test_dry_run_calls_nothing(self):
         self.assertIn("DRY RUN", self.run_upload([], dry_run=True))
         self.assertEqual(FakeMeta.log, [])
+
+
+class ThroughComposio(unittest.TestCase):
+    """The same upload, with Composio passing the requests on."""
+
+    def answer(self, method, url, **options):
+        self.assertEqual(options["headers"], {"x-api-key": "KEY"})
+        path = url.removeprefix(up.COMPOSIO_URL + "/")
+        if path == "connected_accounts":
+            return self.reply({"items": [{"id": "ca_other", "user_id": "x"}, {"id": "ca_ours"}]})
+        self.assertEqual(path, "tools/execute/proxy")
+        sent = options["json"]
+        account, target = sent["connected_account_id"], sent["endpoint"].removeprefix(up.INSTAGRAM_URL)
+        self.log.append((account, sent["method"], target, sent.get("body")))
+        if target == "/me":
+            name = "kmscart" if account == "ca_other" else self.name
+            return self.reply({"status": 200, "data": {"user_id": "17", "username": name}})
+        data = {"/17/media": {"id": "C1"}, "/C1": {"status_code": "FINISHED"},
+                "/M1": {"permalink": "https://example.test/reel/1"}}.get(target)
+        if target == "/17/media_publish":
+            if self.refuse:
+                return self.reply({"status": 400, "data": {"error": {"message": "Oops", "code": 2}}})
+            data = {"id": "M1"}
+        return self.reply({"status": 200, "data": data})
+
+    @staticmethod
+    def reply(data):
+        return mock.Mock(ok=True, status_code=200, json=lambda: data)
+
+    def run_upload(self, name="technewtrendml", refuse=False):
+        self.name, self.refuse, self.log = name, refuse, []
+        copies = []
+
+        @contextlib.contextmanager
+        def copy(video):
+            copies.append("there")
+            yield "https://example.test/reel.mp4"
+            copies.append("gone")
+
+        with tempfile.TemporaryDirectory() as folder:
+            reel, posted = Path(folder, "r.mp4"), Path(folder, "posted.json")
+            reel.write_bytes(b"video")
+            try:
+                with mock.patch.multiple(up, REEL_FILE=reel, STATUS_WAIT=0, public_copy=copy), \
+                        mock.patch.object(fetch_news, "POSTED_FILE", posted), \
+                        mock.patch.object(up.requests, "request", side_effect=self.answer), \
+                        mock.patch.dict("os.environ", COMPOSIO_API_KEY="KEY"), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    link = up.upload_reel(Upload.script, False)
+            finally:
+                self.recorded = [p["media_id"] for p in json.loads(posted.read_text("utf-8"))] \
+                    if posted.exists() else []
+        self.assertEqual(copies, ["there", "gone"])
+        return link
+
+    def test_posts_only_to_our_account(self):
+        self.assertEqual(self.run_upload(), "https://example.test/reel/1")
+        self.assertEqual({call[0] for call in self.log if call[2] != "/me"}, {"ca_ours"})
+        body = next(call[3] for call in self.log if call[2] == "/17/media")
+        self.assertEqual((body["video_url"], body["is_ai_generated"], "upload_type" in body),
+                         ("https://example.test/reel.mp4", True, False))
+        self.assertEqual(self.recorded, ["M1"])
+
+    def test_no_connection_to_our_account(self):
+        with self.assertRaisesRegex(up.PipelineError, "no working connection"):
+            self.run_upload(name="blackfileml")
+        self.assertEqual({call[2] for call in self.log}, {"/me"})
+
+    def test_refused_post_is_not_recorded(self):
+        with self.assertRaisesRegex(up.PipelineError, "Oops"):
+            self.run_upload(refuse=True)
+        self.assertEqual(self.recorded, [])
 
 
 def api_error(code):
