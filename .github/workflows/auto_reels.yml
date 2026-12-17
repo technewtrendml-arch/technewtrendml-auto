@@ -1,11 +1,10 @@
 name: Auto reels
 
 # Two bulletins and four shorts a day, and a look at the headlines every half hour.
-# Scheduled videos are dry runs until the repository variable LIVE_UPLOAD is set to true, and the
-# half-hourly look only runs when the variable BREAKING_WATCH is true as well. Both are variables,
-# not secrets: GitHub does not let a job condition read a secret.
+# Scheduled uploads (LIVE_UPLOAD) and the half-hourly breaking radar (BREAKING_WATCH) are ON by default.
+# Set repository variable LIVE_UPLOAD=false or BREAKING_WATCH=false (under Settings > Variables) to pause.
 # The runs start early; YouTube itself makes the video public at the full hour.
-# LIVE_UPLOAD makes scheduled videos public. YOUTUBE_PRIVACY=private keeps them all private.
+# Scheduled videos publish as public at the full hour. Set YOUTUBE_PRIVACY=private to keep them all private.
 # Only accounts whose secrets are set get an upload.
 on:
   schedule: # UTC; India is 5:30 ahead
@@ -39,7 +38,7 @@ concurrency:
 
 jobs:
   videos:
-    if: github.event.schedule != '*/30 * * * *' || (vars.LIVE_UPLOAD == 'true' && vars.BREAKING_WATCH == 'true')
+    if: github.event.schedule != '*/30 * * * *' || (vars.LIVE_UPLOAD != 'false' && vars.BREAKING_WATCH != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -56,11 +55,11 @@ jobs:
       IG_USER_ID: ${{ secrets.IG_USER_ID }}
       IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
       YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
-      YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || (github.event_name == 'schedule' && vars.LIVE_UPLOAD == 'true' && 'public') || 'private' }}
+      YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || (github.event_name == 'schedule' && vars.LIVE_UPLOAD != 'false' && 'public') || 'private' }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       LIP_SYNC: ${{ vars.LIP_SYNC || 'auto' }}
-      LIVE: ${{ (github.event_name == 'schedule' && vars.LIVE_UPLOAD == 'true') || inputs.live == true }}
+      LIVE: ${{ (github.event_name == 'schedule' && vars.LIVE_UPLOAD != 'false') || inputs.live == true }}
       SCHEDULE: ${{ github.event.schedule }}
       CHOSEN: ${{ inputs.mode }}
     steps:

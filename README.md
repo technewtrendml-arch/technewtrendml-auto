@@ -86,10 +86,10 @@ App secret, ടോക്കൺ എന്നിവ ആർക്കും കൊ�
 |---|---|---|
 | 6:15 AM, 5:15 PM | 7:00 AM, 6:00 PM | ബുള്ളറ്റിൻ |
 | 8:30 AM, 10:30 AM, 7:30 PM, 9:30 PM | 9:00 AM, 11:00 AM, 8:00 PM, 10:00 PM | ഷോർട്ട് |
-| ഓരോ അര മണിക്കൂറിലും | ഉടൻ | റഡാർ (`LIVE_UPLOAD`, `BREAKING_WATCH` രണ്ടും `true` എങ്കിൽ മാത്രം) |
+| ഓരോ അര മണിക്കൂറിലും | ഉടൻ | റഡാർ (`LIVE_UPLOAD`, `BREAKING_WATCH` എന്നിവ `false` ആക്കാത്തിടത്തോളം) |
 
 - Secrets: `.env`-ലെ അതേ പേരുകളും `YOUTUBE_TOKEN_JSON`-ഉം. `assets/news_theme.*` റെപ്പോയിൽ ചേർക്കുക.
-- Variable `LIVE_UPLOAD` = `true` ആക്കുന്നതുവരെ ഒന്നും പോസ്റ്റ് ചെയ്യില്ല. ആക്കിയാൽ ഷെഡ്യൂൾ വീഡിയോകൾ public ആകും; `YOUTUBE_PRIVACY` = `private` ചേർത്താൽ ആകില്ല.
+- ഷെഡ്യൂൾ ചെയ്ത അപ്‌ലോഡുകളും ബ്രേക്കിംഗ് റഡാറും സ്വയമേവ ഓണാണ്. നിർത്താൻ Repository Variable `LIVE_UPLOAD` = `false` (അല്ലെങ്കിൽ റഡാർ മാത്രം നിർത്താൻ `BREAKING_WATCH` = `false`) ചേർക്കുക; വീഡിയോകൾ private ആയി നിർത്താൻ `YOUTUBE_PRIVACY` = `private`.
 - വീഡിയോ നേരത്തെ private ആയി അപ്‌ലോഡ് ചെയ്യും, `publishAt` സമയത്ത് YouTube അത് public ആക്കും. റൺ വൈകി ആ സമയം കഴിഞ്ഞാൽ ഉടൻ public ആകും.
 - YouTube API audit കഴിയാത്ത Google പ്രോജക്ടിൽ നിന്നുള്ള വീഡിയോകൾ YouTube private ആയി പൂട്ടും: https://support.google.com/youtube/contact/yt_api_form
 - Instagram-ന് സമയം നിശ്ചയിക്കാനാവില്ല; വീഡിയോ തീർന്നാലുടൻ പോകും.
