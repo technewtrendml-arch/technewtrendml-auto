@@ -213,7 +213,7 @@ class Script(unittest.TestCase):
 
     def test_screen_and_voice(self):
         facts = ("Motorola 19 and Motorola Signature 27, Zeekr 9X with L4, iPhone 17 Pro Max, 120Hz, 100W, "
-                 "7000 mAh, 5G, 0-100 km/h, Snapdragon 8, 6.78-inch")
+                 "7000 mAh, 5G, 0-100 km/h, Snapdragon 8, 6.78-inch, 5141mm, 2.5K")
         names = [generate_script.Name(screen="Zeekr 9X", spoken="സിക്കർ നയൻ എക്സ്"),
                  generate_script.Name(screen="iPhone 17 Pro Max", spoken="ഐഫോൺ സെവൻറ്റീൻ പ്രോ മാക്സ്"),
                  generate_script.Name(screen="Motorola Signature 27", spoken="മോട്ടറോള സിഗ്നേച്ചർ ട്വന്റി സെവൻ"),
@@ -227,6 +227,7 @@ class Script(unittest.TestCase):
                 ("0 ടു 100 കിലോമീറ്റർ പെർ അവർ.", "0–100 km/h.", "സീറോ ടു ഹൺഡ്രഡ്"),
                 ("സിക്സ് പോയിന്റ് സെവൻ എയ്റ്റ് ഇഞ്ച്.", "6.78 ഇഞ്ച്.", "സിക്സ് പോയിന്റ് സെവൻ എയ്റ്റ്"),
                 ("ഏഴായിരം എംഎഎച്ച് ബാറ്ററി.", "7000mAh ബാറ്ററി.", "സെവൻ തൗസൻഡ് എംഎഎച്ച്"),
+                ("5141 മില്ലീമീറ്റർ, 2.5കെ ഡിസ്പ്ലേ.", "5141mm, 2.5K ഡിസ്പ്ലേ.", "ഫൈവ് തൗസൻഡ് വൺ ഫോർട്ടി വൺ മില്ലീമീറ്റർ"),
                 ("ടു-സ്റ്റെപ്പ് വെരിഫിക്കേഷൻ, പ്ലസ് വൺ.", "ടു-സ്റ്റെപ്പ് വെരിഫിക്കേഷൻ, പ്ലസ് വൺ.", "ടു-സ്റ്റെപ്പ്")):
             with self.subTest(written):
                 section = generate_script._section(0, written, facts, "x", names)
@@ -298,7 +299,7 @@ class Script(unittest.TestCase):
     def test_only_the_wrong_part_is_written_again(self):
         wrong = {"claims": [{"claim": "It is approved", "facts_say": "a vote, not an approval", "wrong": True}]}
         fix = {"changes": [{"part": "hook", "text": "പുതിയ തുടക്കം"}], "names": []}
-        writer, asked = self.writer(self.draft(), wrong, fix, {"claims": []})
+        writer, asked = self.writer(self.draft(), wrong, fix, '```json\n{"claims": []}\n```')
         with contextlib.redirect_stdout(io.StringIO()):
             script = writer.ask_checked("write", [], Reel, lambda d: build_reel(d, STORIES))
         self.assertEqual([name for name, _ in asked], ["Reel", "Review", "Changes", "Review"])
@@ -313,6 +314,20 @@ class Script(unittest.TestCase):
             writer.ask("write", [], Reel, lambda d: build_reel(d, STORIES))
         self.assertEqual([name for name, _ in asked], ["Reel", "Changes"])
         self.assertIn('"highlight 0" (', asked[1][1])
+        self.assertIn('Change ONLY "highlight 0"', asked[1][1])
+
+    def test_bulletin_length_patches_only_out_of_range_story(self):
+        stories = [story(i, 1080 if i != 2 else 300, headline="തലക്കെട്ട്", chapter="Tesla") for i in range(4)]
+        draft = Bulletin(names=[], intro=spoken(220, "വാർത്ത, ടെക് ന്യൂ ട്രെൻഡ് എംഎൽ "),
+                         outro=spoken(220)[:-1] + "?", title="Tesla വാർത്ത", description="വിവരണം",
+                         tags=["tech"], stories=stories).model_dump_json()
+        fixed = story(2, 1080)["tts_text"]
+        writer, asked = self.writer(draft, {"changes": [{"part": "story 2", "text": fixed}], "names": []})
+        with contextlib.redirect_stdout(io.StringIO()):
+            script = writer.ask("write", [], Bulletin, lambda d: build_bulletin(d, STORIES))
+        self.assertEqual([name for name, _ in asked], ["Bulletin", "Changes"])
+        self.assertIn('Change ONLY "story 2"', asked[1][1])
+        self.assertEqual(len(script["sections"][3]["tts_text"]), len(fixed))
 
     def test_useless_corrections_end_in_a_new_script(self):
         useless = {"changes": [{"part": "nothing", "text": "x"}], "names": []}
@@ -466,7 +481,7 @@ class Script(unittest.TestCase):
         with mock.patch.object(generate_script.genai, "Client", return_value=client), \
                 mock.patch.object(generate_script.time, "sleep"), \
                 mock.patch.object(generate_script.requests, "post", return_value=good) as post, \
-                mock.patch.dict("os.environ", GEMINI_API_KEY="k", OPENROUTER_API_KEY="o"), \
+                mock.patch.dict("os.environ", GEMINI_API_KEY="k", OPENROUTER_API_KEY="o", GROQ_API_KEY=""), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(generate_script.Writer().reply("x", Reel), '{"a": 1}')
             post.reset_mock()
@@ -476,6 +491,15 @@ class Script(unittest.TestCase):
             post.return_value = refused
             self.assertRaises(generate_script.PipelineError, generate_script.Writer().reply, "x", Reel)
             post.assert_called_once()
+        # Groq free tier works standalone and as a backup when OpenRouter is busy.
+        with mock.patch.object(generate_script.genai, "Client", return_value=client), \
+                mock.patch.object(generate_script.time, "sleep"), \
+                mock.patch.object(generate_script.requests, "post", side_effect=[refused, good]) as post, \
+                mock.patch.dict("os.environ", GEMINI_API_KEY="k", OPENROUTER_API_KEY="o", GROQ_API_KEY="g"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(generate_script.Writer().reply("x", generate_script.Choice), '{"a": 1}')
+            self.assertEqual([call.args[0] for call in post.call_args_list],
+                             [generate_script.OPENROUTER_URL, generate_script.GROQ_URL])
 
     def test_every_topic_is_covered(self):
         picks = [{"category": c, "facts": "x" * n, "n": i} for i, (c, n) in enumerate(

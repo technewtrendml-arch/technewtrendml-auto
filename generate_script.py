@@ -23,10 +23,13 @@ DEFAULT_MODEL = "gemini-3.5-flash"
 # its own free limit. Gemma is the open model of Google: the same key, free of charge, without any
 # paid version. It is slow (1 to 3 minutes) but reads facts well; its smaller 26B model does not.
 GEMMA = "gemma-4-31b-it"
-# Optional, not from Google: helps to write while Gemini is busy, but never checks the facts. 50 requests
-# a day without a card. Only names that end in ":free" are ever asked, so it can not cost anything.
+# Optional, not from Google: helps to write while Gemini is busy, but never checks the facts.
+# OpenRouter: 50 requests a day without a card. Only names that end in ":free" are ever asked, so it
+# can not cost anything. Groq: free tier without a card, fast JSON fallback.
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_MODEL = "z-ai/glm-5.3:free"
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_MODEL = "llama-3.3-70b-versatile"
 FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", GEMMA,
                    "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 MAX_STORIES, MIN_STORIES = 5, 3
@@ -277,9 +280,13 @@ spoken sentence. For EVERY claim give
     the facts only give the size of the battery. Be most strict with title, hook, headlines and caption.
 English names and model numbers are written and technical numbers are written in Malayalam letters as they
 sound (നയൻ എക്സ് = 9X, വൺ ട്വന്റി ഹെർട്സ് = 120Hz); compare their values with the facts too.
-display_text is the same text as viewers read it: wrong when it shows another name or number. Style, questions to the viewers, shortened details,
-and jokes about people or everyday life that claim nothing about the product are not wrong. List every joke as
-a claim too and check it like the rest.
+display_text is the same text as viewers read it: wrong when it shows another name or number.
+NEVER mark these as wrong (set wrong: false, or omit them):
+- channel intros, open-loop transitions between stories, subscribe/follow calls to action, and questions to viewers;
+- style, shortened details, and jokes or comparisons about people or everyday Kerala life (uncles, neighbours,
+  tea shops, food, rain, walking, etc.) that make NO factual claim or promise about the product itself.
+Only mark a joke wrong: true if it sneaks in an unsupported claim about the product (battery life, speed,
+price, safety, durability, availability).
 """
 
 
@@ -365,6 +372,12 @@ class Bulletin(BaseModel):
 
 def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[*_#`]", "", text)).strip()
+
+
+def _json_object(text: str) -> str:
+    """Strip markdown code fences or stray text around a JSON object."""
+    start, end = text.find("{"), text.rfind("}")
+    return text[start:end + 1] if 0 <= start < end else text.strip()
 
 
 def _numbers(text: str) -> set[str]:
@@ -543,18 +556,37 @@ def _check_title(title: str) -> str:
     return title
 
 
-def _check_total(texts: list[str], limits: tuple[int, int]) -> None:
+def _check_total(texts: list[str], limits: tuple[int, int], names: list[str] | None = None) -> None:
     length = sum(map(len, texts))
     # A little outside is corrected later by the speed of the voice.
     if not limits[0] * 0.92 <= length <= limits[1] * 1.08:
+        too_long = length > limits[1]
+        delta = abs(sum(limits) // 2 - length)
         change = round(100 * abs(sum(limits) / 2 / length - 1))
+        if names and len(names) == len(texts):
+            body = [(name, len(text)) for name, text in zip(names, texts)
+                    if name.startswith(("story ", "highlight "))]
+            candidates = sorted(body or list(zip(names, map(len, texts))),
+                                key=lambda item: item[1], reverse=too_long)
+            first_name, first_len = candidates[0]
+            need_two = len(candidates) > 1 and (
+                (too_long and first_len - delta < 500)
+                or (not too_long and first_len + delta > STORY_MOST * 1.15))
+            targets = candidates[:2] if need_two else candidates[:1]
+            share = delta // len(targets)
+            wanted = ", ".join(
+                f'"{name}" (now {size} characters, aim for about '
+                f'{max(200, size - share) if too_long else size + share})'
+                for name, size in targets)
+            advice = (f"Change ONLY {wanted} and leave all other parts unchanged: "
+                      + ("cut sentences" if too_long else "add new sentences with more of the facts"))
+        else:
+            advice = (f"Characters of each part now: {list(map(len, texts))}. Do not send the same text again: "
+                      + ("cut sentences" if too_long else
+                         "add new sentences with more of the facts to every short part"))
         raise ValueError(f"all spoken text together has {length} characters, it must have "
                          f"{limits[0]} to {limits[1]}: make it {change}% "
-                         f"{'shorter' if length > limits[1] else 'longer'}, by about "
-                         f"{abs(sum(limits) // 2 - length)} characters. Characters of each part now: "
-                         f"{list(map(len, texts))}. Do not send the same text again: "
-                         + ("cut sentences" if length > limits[1] else
-                            "add new sentences with more of the facts to every short part"))
+                         f"{'shorter' if too_long else 'longer'}, by about {delta} characters. {advice}")
 
 
 class WrongStories(ValueError):
@@ -649,9 +681,11 @@ def build_reel(draft: Reel, stories: list[dict], bulletin: bool = False) -> dict
         _check_unconfirmed(item.tts_text, story, f"highlight {item.id}")
     sections.append(_section(None, draft.outro, everything, "outro", names))
     draft_title = to_screen(_clean(draft.title), everything, _pairs(names))
+    part_names = ["hook", *(f"highlight {item.id}" for item in draft.highlights), "outro"]
     _check_all((_check_opening, sections[0]["tts_text"], "hook"),
                (_check_outro, draft.outro, draft.model_dump_json(), bulletin),
-               (_check_total, [s["tts_text"] for s in sections], REEL_LENGTH), (_check_title, draft_title))
+               (_check_total, [s["tts_text"] for s in sections], REEL_LENGTH, part_names),
+               (_check_title, draft_title))
     tags = list(dict.fromkeys(re.findall(r"#[^\s#]+", draft.hashtags)))[:8]
     caption = draft.caption.strip()
     if not caption or not tags:
@@ -706,10 +740,11 @@ def build_bulletin(draft: Bulletin, stories: list[dict],
         sections.append(_section(item.id, item.tts_text, everything, f"story {item.id}", names,
                                  headline=headline, chapter=chapter))
     sections.append(_section(None, draft.outro, everything, "outro", names))
+    part_names = ["intro", *(f"story {item.id}" for item in draft.stories), "outro"]
     _check_all((_check_opening, sections[0]["tts_text"], "intro"),
                *([] if breaking else [(_check_channel, draft.intro)]),
                (_check_question, sections[-1]["tts_text"]),
-               (_check_total, [s["tts_text"] for s in sections], limits))
+               (_check_total, [s["tts_text"] for s in sections], limits, part_names))
     title, description = _check_title(draft_title), draft.description.strip()
     if not description:
         raise ValueError("a description is required")
@@ -745,29 +780,40 @@ class Writer:
         # One key only: keys of more accounts would get around the free limits.
         self.client = genai.Client(api_key=setting("GEMINI_API_KEY"), http_options=options)
         self.models = list(models)
-        self.outside = "" if live else setting("OPENROUTER_API_KEY", False)
+        self.outside = [] if live else [
+            provider for provider in (
+                (OPENROUTER_URL, OPENROUTER_MODEL, setting("OPENROUTER_API_KEY", False),
+                 {"reasoning": {"effort": "low"}}),
+                (GROQ_URL, GROQ_MODEL, setting("GROQ_API_KEY", False), {}),
+            ) if provider[2]
+        ]
 
     def _ask_outside(self, contents: str, schema) -> str | None:
-        """The free model of OpenRouter. None means that it gave no answer."""
-        contents += ("\n\nAnswer with one JSON object only, in this JSON schema:\n"
-                     + json.dumps(schema.model_json_schema()))
-        try:
-            reply = requests.post(OPENROUTER_URL, timeout=240, headers={"Authorization": f"Bearer {self.outside}"},
-                                  json={"model": OPENROUTER_MODEL, "reasoning": {"effort": "low"},
-                                        "messages": [{"role": "user", "content": contents}],
-                                        "response_format": {"type": "json_object"}})
-            if reply.status_code != 200:
-                print(f"  {OPENROUTER_MODEL} is busy or over its free limit ({reply.status_code})")
-                if reply.status_code not in (408, 429, 500, 502, 503, 504):
-                    self.outside = ""  # a refused key, or the model is not free any more
-                return None
-            text = reply.json()["choices"][0]["message"]["content"]
-            answer = text[text.index("{"):text.rindex("}") + 1]
-        except (requests.RequestException, KeyError, IndexError, TypeError, AttributeError, ValueError) as error:
-            print(f"  {OPENROUTER_MODEL} gave no usable answer ({type(error).__name__})")
-            return None
-        print(f"  {schema.__name__}: {OPENROUTER_MODEL}")
-        return answer
+        """Free external models (OpenRouter :free / Groq free tier). None means no usable answer."""
+        prompt = (contents + "\n\nAnswer with one JSON object only, in this JSON schema:\n"
+                  + json.dumps(schema.model_json_schema()))
+        for provider in list(self.outside):
+            url, model, key, extra = provider
+            if url == OPENROUTER_URL and not model.endswith(":free"):
+                continue  # never call a paid OpenRouter model
+            try:
+                reply = requests.post(
+                    url, timeout=240, headers={"Authorization": f"Bearer {key}"},
+                    json={"model": model, **extra, "messages": [{"role": "user", "content": prompt}],
+                          "response_format": {"type": "json_object"}})
+                if reply.status_code != 200:
+                    print(f"  {model} is busy or over its free limit ({reply.status_code})")
+                    if reply.status_code not in (408, 429, 500, 502, 503, 504):
+                        self.outside.remove(provider)  # refused key, or model unavailable
+                    continue
+                text = reply.json()["choices"][0]["message"]["content"]
+                answer = text[text.index("{"):text.rindex("}") + 1]
+            except (requests.RequestException, KeyError, IndexError, TypeError, AttributeError, ValueError) as error:
+                print(f"  {model} gave no usable answer ({type(error).__name__})")
+                continue
+            print(f"  {schema.__name__}: {model}")
+            return answer
+        return None
 
     def reply(self, contents, schema, rounds: int = 3, careful: bool = False,
               small: bool = False) -> str:
@@ -789,7 +835,7 @@ class Writer:
                     reply = self.client.models.generate_content(
                         model=model, contents=contents, config=config)
                     print(f"  {schema.__name__}: {model}")
-                    return reply.text or ""
+                    return _json_object(reply.text or "")
                 except errors.APIError as error:
                     problem = error
                     if error.code in (401, 403):
@@ -801,11 +847,13 @@ class Writer:
                         print(f"  {model} is busy or over its free limit ({error.code})")
                 except httpx2.HTTPError as error:
                     problem = error
-            if wait_for_good and self.outside:
+                    print(f"  {model} timed out or lost connection ({type(error).__name__})")
+            if not careful and self.outside:
                 answer = self._ask_outside(contents, schema)
                 if answer:
                     return answer
-            if not any(not careful or "lite" not in model for model in self.models):
+            if not (not careful and self.outside) and not any(
+                    not careful or "lite" not in model for model in self.models):
                 break
             if round_number < rounds - 1:
                 time.sleep(20 * (round_number + 1))
@@ -817,10 +865,20 @@ class Writer:
         shown = {key: script[key] for key in ("title", "caption", "description") if key in script}
         shown["spoken"] = [{k: s[k] for k in ("headline", "chapter", "tts_text", "display_text") if k in s}
                            for s in script["sections"]]
-        reply = self.reply(REVIEW_PROMPT + "\nFACTS\n" + json.dumps(data, ensure_ascii=False)
-                           + "\nSCRIPT\n" + json.dumps(shown, ensure_ascii=False), Review, rounds=6, careful=True)
+        prompt = (REVIEW_PROMPT + "\nFACTS\n" + json.dumps(data, ensure_ascii=False)
+                  + "\nSCRIPT\n" + json.dumps(shown, ensure_ascii=False))
+        parsed = None
+        for attempt in range(2):
+            reply = self.reply(prompt, Review, rounds=6, careful=True)
+            try:
+                parsed = Review.model_validate_json(_json_object(reply))
+                break
+            except ValidationError as error:
+                if attempt == 1:
+                    raise PipelineError(f"Fact checker returned invalid JSON: {error}") from error
+                print("  Fact checker returned malformed JSON, retrying review")
         found = [f'"{c.claim}" is wrong, the facts say: "{c.facts_say[:200]}".'
-                 for c in Review.model_validate_json(reply).claims if c.wrong]
+                 for c in parsed.claims if c.wrong]
         if found:
             raise FactError("the fact checker found: " + " ".join(found))
 

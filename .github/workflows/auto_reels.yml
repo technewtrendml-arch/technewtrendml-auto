@@ -46,6 +46,7 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       TTS_PROVIDER: gemini
       GCP_TTS_SA_JSON: ${{ secrets.GCP_TTS_SA_JSON }}
       PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}

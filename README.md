@@ -93,7 +93,7 @@ App secret, ടോക്കൺ എന്നിവ ആർക്കും കൊ�
 - വീഡിയോ നേരത്തെ private ആയി അപ്‌ലോഡ് ചെയ്യും, `publishAt` സമയത്ത് YouTube അത് public ആക്കും. റൺ വൈകി ആ സമയം കഴിഞ്ഞാൽ ഉടൻ public ആകും.
 - YouTube API audit കഴിയാത്ത Google പ്രോജക്ടിൽ നിന്നുള്ള വീഡിയോകൾ YouTube private ആയി പൂട്ടും: https://support.google.com/youtube/contact/yt_api_form
 - Instagram-ന് സമയം നിശ്ചയിക്കാനാവില്ല; വീഡിയോ തീർന്നാലുടൻ പോകും.
-- സ്ക്രിപ്റ്റ് എഴുതാൻ ഒരൊറ്റ `GEMINI_API_KEY`. Gemini തിരക്കിലായാൽ അതേ കീയിൽ Gemma 4 (സൗജന്യം). വേണമെങ്കിൽ `OPENROUTER_API_KEY` (സൗജന്യം, ദിവസം 50 request) ചേർക്കാം; അത് എഴുതാൻ മാത്രം, വസ്തുതാ പരിശോധനയ്ക്കല്ല.
+- സ്ക്രിപ്റ്റ് എഴുതാൻ ഒരൊറ്റ `GEMINI_API_KEY`. Gemini തിരക്കിലായാൽ അതേ കീയിൽ Gemma 4 (സൗജന്യം). വേണമെങ്കിൽ സൗജന്യ, കാർഡ് ആവശ്യമില്ലാത്ത `OPENROUTER_API_KEY` (ദിവസം 50 request, `:free` മാത്രം) അല്ലെങ്കിൽ `GROQ_API_KEY` (Groq free tier) ചേർക്കാം; ഇവ എഴുതാൻ മാത്രം, വസ്തുതാ പരിശോധനയ്ക്കല്ല.
 - Telegram: secrets `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. കിട്ടുന്ന വിധം `telegram_notify.py`-ൽ. Apple, Samsung, BYD, Xiaomi, Google, SpaceX, ISRO ലൈവ് ഇവന്റുകളും ബ്രേക്കിംഗ് വീഡിയോകളും റഡാർ അറിയിക്കും.
 - YouTube-ലേക്ക് ദിവസം പരമാവധി 6 വീഡിയോ. അതുകഴിഞ്ഞാൽ Instagram മാത്രം തുടരും.
 - private റെപ്പോയുടെ സൗജന്യ മിനിറ്റിന് മാസപരിധിയുണ്ട്; ദിവസം 6 വീഡിയോയും റഡാറും അതിൽ ഒതുങ്ങില്ല. public റെപ്പോയ്ക്ക് പരിധിയില്ല, പക്ഷേ കോഡും അവതാരകന്റെ ചിത്രവും മ്യൂസിക്കും എല്ലാവർക്കും കാണാം.

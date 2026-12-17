@@ -25,7 +25,7 @@ load_dotenv(ROOT / ".env")
 # Malayalam text must print on any Windows console, including Task Scheduler logs.
 for _stream in (sys.stdout, sys.stderr):
     if _stream is not None and hasattr(_stream, "reconfigure"):
-        _stream.reconfigure(encoding="utf-8", errors="replace")
+        _stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 
 
 class PipelineError(RuntimeError):
