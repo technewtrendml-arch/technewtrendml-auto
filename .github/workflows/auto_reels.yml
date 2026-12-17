@@ -7,13 +7,13 @@ name: Auto reels
 # Scheduled videos publish as public at the full hour. Set YOUTUBE_PRIVACY=private to keep them all private.
 # Only accounts whose secrets are set get an upload.
 on:
-  schedule: # UTC; India is 5:30 ahead
-    - cron: "45 0 * * *" # bulletin, 6:15 AM IST, public at 7:00
-    - cron: "0 3 * * *" # short, 8:30 AM IST, public at 9:00
-    - cron: "0 5 * * *" # short, 10:30 AM IST, public at 11:00
-    - cron: "45 11 * * *" # bulletin, 5:15 PM IST, public at 6:00
-    - cron: "0 14 * * *" # short, 7:30 PM IST, public at 8:00
-    - cron: "0 16 * * *" # short, 9:30 PM IST, public at 10:00
+  schedule: # UTC; India is 5:30 ahead (started 60-75 min early to absorb GitHub queue + render)
+    - cron: "15 0 * * *" # bulletin, 5:45 AM IST (3:15 AM Qatar), public at 7:00 AM IST
+    - cron: "30 2 * * *" # short, 8:00 AM IST (5:30 AM Qatar), public at 9:00 AM IST
+    - cron: "30 4 * * *" # short, 10:00 AM IST (7:30 AM Qatar), public at 11:00 AM IST
+    - cron: "15 11 * * *" # bulletin, 4:45 PM IST (2:15 PM Qatar), public at 6:00 PM IST
+    - cron: "30 13 * * *" # short, 7:00 PM IST (4:30 PM Qatar), public at 8:00 PM IST
+    - cron: "30 15 * * *" # short, 9:00 PM IST (6:30 PM Qatar), public at 10:00 PM IST
     - cron: "*/30 * * * *" # breaking news radar
   workflow_dispatch:
     inputs:
@@ -92,12 +92,12 @@ jobs:
         run: |
           publish= # Indian time; without it an upload is published at once
           case "$SCHEDULE" in
-            "45 0 * * *") mode=bulletin publish=07:00 ;;
-            "0 3 * * *") mode=short publish=09:00 ;;
-            "0 5 * * *") mode=short publish=11:00 ;;
-            "45 11 * * *") mode=bulletin publish=18:00 ;;
-            "0 14 * * *") mode=short publish=20:00 ;;
-            "0 16 * * *") mode=short publish=22:00 ;;
+            "15 0 * * *") mode=bulletin publish=07:00 ;;
+            "30 2 * * *") mode=short publish=09:00 ;;
+            "30 4 * * *") mode=short publish=11:00 ;;
+            "15 11 * * *") mode=bulletin publish=18:00 ;;
+            "30 13 * * *") mode=short publish=20:00 ;;
+            "30 15 * * *") mode=short publish=22:00 ;;
             "*/30 * * * *") mode=breaking_watch ;;
             *) mode="$CHOSEN" ;;
           esac

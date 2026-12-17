@@ -84,8 +84,8 @@ App secret, ടോക്കൺ എന്നിവ ആർക്കും കൊ�
 ## GitHub Actions (`auto_reels.yml`)
 | റൺ തുടങ്ങുന്നത് (IST) | YouTube-ൽ public ആകുന്നത് | എന്ത് |
 |---|---|---|
-| 6:15 AM, 5:15 PM | 7:00 AM, 6:00 PM | ബുള്ളറ്റിൻ |
-| 8:30 AM, 10:30 AM, 7:30 PM, 9:30 PM | 9:00 AM, 11:00 AM, 8:00 PM, 10:00 PM | ഷോർട്ട് |
+| 5:45 AM, 4:45 PM | 7:00 AM, 6:00 PM | ബുള്ളറ്റിൻ |
+| 8:00 AM, 10:00 AM, 7:00 PM, 9:00 PM | 9:00 AM, 11:00 AM, 8:00 PM, 10:00 PM | ഷോർട്ട് |
 | ഓരോ അര മണിക്കൂറിലും | ഉടൻ | റഡാർ (`LIVE_UPLOAD`, `BREAKING_WATCH` എന്നിവ `false` ആക്കാത്തിടത്തോളം) |
 
 - Secrets: `.env`-ലെ അതേ പേരുകളും `YOUTUBE_TOKEN_JSON`-ഉം. `assets/news_theme.*` റെപ്പോയിൽ ചേർക്കുക.
