@@ -55,6 +55,9 @@ SCENERY = set("forest tree trees lake river mountain mountains beach sea ocean f
               "toy toys amusement fairground carousel "
               "dance dancer dancing dancers fashion bikini "
               "wine alcohol beer cocktail cartoon cartoons anime mascot caricature "
+              # Generic stock graphics/office filler that never belongs to a specific tech story.
+              "risk risks office corporate business concept abstract graphic graphics background "
+              "icon symbol text word letter sign diagram chart infographic presentation "
               # Ready-made overlays that other video makers put on their own pictures.
               "subscribe subscribed chroma chromakey greenscreen overlay transition "
               "intro outro template".split())
@@ -276,7 +279,7 @@ def shows(search: str, description: str, subject: bool) -> bool:
     names = {word.lower() for word in words if word != word.lower() or word.isdigit()} - KINDS
     others = " ".join(word for word in words if word.lower() not in names)
     if not names:
-        return relevance(search, description) == 1
+        return False  # generic non-brand queries must never pull unrelated stock footage
     return names <= described and (not others or relevance(others, description) > 0)
 
 
@@ -441,26 +444,21 @@ def _story_clips(story: dict, number: int, folder: Path, used: set[str]) -> list
         clips.append({"path": path, "credit": clip["credit"]})
         return True
 
+    # Only genuinely verified media matching the exact product/brand/event is allowed.
+    # Never fall back to generic Pixabay/Pexels stock B-roll (e.g. office clips or "RISK" graphics).
     try:
         for clip in find_creative_commons(story["subject"])[:2]:
             if take(clip, _download_youtube):
                 break
     except (requests.RequestException, PipelineError) as error:
         print(f"  YouTube search failed ({error if isinstance(error, PipelineError) else type(error).__name__})")
-    for search, subject in ((story["subject"], True), *((words, False) for words in story["broll"])):
-        taken = 0
-        for clip in _stock_clips(search, subject) if len(clips) < CLIPS_PER_STORY else []:
-            taken += take(clip, lambda c, p: _download(c["file"]["url"], p))
-            if taken == (3 if subject else 1):
-                break
-    if len(clips) < 3:  # nothing, or too little: the name of the channel fills the time
+    if len(clips) < 3:  # no verified media, or too little: clean studio/channel branding only
         clips.append({"path": brand_clip(), "credit": ""})
     return clips
 
 
 def download_backgrounds(stories: list[dict]) -> list[list[dict]]:
-    """For every story a list of {"path", "credit"}. Footage is never borrowed from another story."""
-    setting("PIXABAY_API_KEY")
+    """For every story a list of {"path", "credit"}. Only verified story media or clean channel branding."""
     folder = WORK_DIR / "video"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)

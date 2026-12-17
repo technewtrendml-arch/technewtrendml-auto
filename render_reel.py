@@ -3,6 +3,7 @@
 Frames are piped straight into ffmpeg, and only the parts of the picture that move are
 redrawn, so this runs on an ordinary processor without a graphics card.
 """
+import re
 import shutil
 import subprocess
 import wave
@@ -15,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from brand_clip import BRAND_BACKGROUND, HANDLE, SIGN, is_brand
 from captions import TextArea, TextPainter, caption_layer, ink_text
 from common import (BULLETIN_FILE, REEL_FILE, ROOT, THUMBNAIL_FILE, WORK_DIR, PipelineError,
-                    run_ffmpeg)
+                    run_ffmpeg, setting)
 from fetch_media import SAMPLE_RATE
 from fetch_news import CATEGORIES
 from lip_sync import MOUTH_BOX, make_mouth
@@ -29,6 +30,9 @@ BADGE = "BREAKING NEWS"
 BULLETIN_BANNER = "TECH BULLETIN"
 SHORT_BANNER = "TECH UPDATE"
 BREATH_SECONDS = 4.5
+MALAYALAM = re.compile(r"[\u0d00-\u0d7f]")
+TOPIC_LABELS = {"mobile": "MOBILE", "cars": "CARS & EV", "tech": "AI & TECH",
+                "cyber": "CYBER", "science": "SCIENCE"}
 
 
 def banner_label(name: str, breaking: bool = False) -> str:
@@ -36,6 +40,25 @@ def banner_label(name: str, breaking: bool = False) -> str:
     if breaking:
         return BADGE
     return BULLETIN_BANNER if name == "bulletin" else SHORT_BANNER
+
+
+def subtitles_enabled() -> bool:
+    """Videos are clean (no subtitles) by default unless SHOW_SUBTITLES=true is explicitly set."""
+    return setting("SHOW_SUBTITLES", False).lower() in ("1", "true", "yes")
+
+
+def english_only(text: str, fallback: str = "") -> str:
+    """Only allow English/ASCII on-screen text; never render Malayalam text cards or subtitles."""
+    cleaned = " ".join((text or "").split())
+    if cleaned and not MALAYALAM.search(cleaned):
+        return cleaned
+    fallback = " ".join((fallback or "").split())
+    return fallback if fallback and not MALAYALAM.search(fallback) else ""
+
+
+def subtitle_text(text: str) -> str:
+    """Subtitle text to render on screen: empty when subtitles are off, English-only when enabled."""
+    return english_only(text) if subtitles_enabled() else ""
 
 # ---- 9:16 reel. Positions were measured on anchor_base.png at this size.
 REEL = (1080, 1920)
@@ -70,7 +93,7 @@ CUTAWAY_SECONDS = (5.0, 8.0)
 CUTAWAY_TEXT = TextArea(1720, 150, (960, 968), 62)
 CUTAWAY_TOP, CUTAWAY_LOW = (40, 112), (740, 1080)  # rows that carry text
 THUMBNAIL = (1280, 720)
-INTRO_HEADLINE = "ഇന്നത്തെ പ്രധാന ടെക് വാർത്തകൾ"
+INTRO_HEADLINE = "TOP TECH NEWS"
 
 
 # ---------------------------------------------------------------- shared helpers
@@ -314,9 +337,9 @@ def render_reel(script: dict, parts: list[dict], clips: list[list[dict]]) -> Pat
             _source_badge(studios[-1], painter, script["stories"][section["story"]]["source"])
     mouth = make_mouth(closed, opened, track.voice, SAMPLE_RATE, FPS, count)
     strip = (0, BANNER_TOP, REEL[0], BANNER_BOTTOM)
-    layers = [_blend_ready(caption_layer(painter, text, YELLOW if section == 0 else WHITE,
-                                         REEL_TEXT, REEL).crop(strip))
-              for _, text, section in track.captions]
+    layers = [_blend_ready(caption_layer(painter, caption, YELLOW if section == 0 else WHITE,
+                                         REEL_TEXT, REEL).crop(strip)) if (caption := subtitle_text(text))
+              else None for _, text, section in track.captions]
     plan = clip_plan(_spans(sections, clips, track), REEL_CUT, count)
     video = _frames(_screen_video(plan, SCREEN_CLIP, REEL_CUT, "reel"), SCREEN_CLIP)
     shown = _caption_index(track, count)
@@ -329,9 +352,11 @@ def render_reel(script: dict, parts: list[dict], clips: list[list[dict]]) -> Pat
             # The zoom is centred on the banner, so the banner stays still under its text.
             scale = _breath(number / FPS, count / FPS, REEL_ZOOM)
             frame = np.array(_zoom(picture, scale, REEL_TEXT.center, Image.Resampling.BICUBIC))
-            color, keep = layers[shown[number]]
-            banner = frame[BANNER_TOP:BANNER_BOTTOM].astype(np.uint16)
-            frame[BANNER_TOP:BANNER_BOTTOM] = banner * keep // 255 + color
+            overlay = layers[shown[number]]
+            if overlay is not None:
+                color, keep = overlay
+                banner = frame[BANNER_TOP:BANNER_BOTTOM].astype(np.uint16)
+                frame[BANNER_TOP:BANNER_BOTTOM] = banner * keep // 255 + color
             yield frame
 
     try:
@@ -350,7 +375,7 @@ def _topic_tile(painter: TextPainter, number: int, category: str) -> Image.Image
                            .repeat(width, 1).astype(np.uint8))
     heading, size = (str(number), 190) if number else ("TECH", 96)
     _write(tile, painter, heading, size, (width / 2, 170), CYAN)
-    label = CATEGORIES[category]["label"] if category else "വാർത്തകൾ"
+    label = TOPIC_LABELS.get(category, "TOP NEWS") if category else "TOP NEWS"
     lines = label.split(" & ")
     for row, line in enumerate(lines):
         size = min(48, int(48 * 280 / max(1, painter.width(line, 48))))
@@ -458,13 +483,15 @@ def _cutaway_clips(cutaways: list[tuple], plan: list[tuple], clips: list[list[di
 
 
 def _cutaway_bands(painter: TextPainter, text: str, source: str) -> list[tuple]:
-    """Caption, source and channel name over full-screen footage, ready to blend row by row."""
+    """Source and channel name over full-screen footage (and English subtitle only if enabled)."""
     layer = Image.new("RGBA", WIDE)
-    shade = np.zeros((WIDE[1], WIDE[0]), np.uint8)
-    top, low = CUTAWAY_LOW
-    shade[top:low] = (np.linspace(0, 1, low - top) ** 0.6 * 215).astype(np.uint8)[:, None]
-    layer.paste((4, 12, 32), mask=Image.fromarray(shade))
-    layer.putalpha(Image.fromarray(shade))
+    caption = subtitle_text(text)
+    if caption:
+        shade = np.zeros((WIDE[1], WIDE[0]), np.uint8)
+        top, low = CUTAWAY_LOW
+        shade[top:low] = (np.linspace(0, 1, low - top) ** 0.6 * 215).astype(np.uint8)[:, None]
+        layer.paste((4, 12, 32), mask=Image.fromarray(shade))
+        layer.putalpha(Image.fromarray(shade))
     middle = sum(CUTAWAY_TOP) // 2
     for label, left_side, color in ((f"Source: {source}", True, (8, 20, 40, 215)),
                                     (HANDLE, False, (*RED, 235))):
@@ -475,9 +502,12 @@ def _cutaway_bands(painter: TextPainter, text: str, source: str) -> list[tuple]:
         words = Image.new("RGBA", WIDE, WHITE)
         words.putalpha(ink_text(painter, [label], 30, (x, middle), WIDE))
         layer = Image.alpha_composite(layer, words)
-    layer = Image.alpha_composite(layer, caption_layer(painter, text, WHITE, CUTAWAY_TEXT, WIDE))
+    rows_to_blend = [CUTAWAY_TOP]
+    if caption:
+        layer = Image.alpha_composite(layer, caption_layer(painter, caption, WHITE, CUTAWAY_TEXT, WIDE))
+        rows_to_blend.append(CUTAWAY_LOW)
     return [(slice(*rows), *_blend_ready(layer.crop((0, rows[0], WIDE[0], rows[1]))))
-            for rows in (CUTAWAY_TOP, CUTAWAY_LOW)]
+            for rows in rows_to_blend]
 
 
 def render_thumbnail(script: dict, clips: list[list[dict]]) -> Path:
@@ -501,7 +531,7 @@ def render_thumbnail(script: dict, clips: list[list[dict]]) -> Path:
     picture.paste(anchor, (0, 0), Image.fromarray(np.tile(fade.astype(np.uint8), (height, 1))))
     draw = ImageDraw.Draw(picture)
     draw.polygon([(560, 60), (980, 60), (950, 134), (560, 134)], fill=RED)
-    _write(picture, painter, BADGE, 44, (757, 97), WHITE)
+    _write(picture, painter, banner_label("bulletin", bool(script.get("breaking"))), 44, (757, 97), WHITE)
     area = TextArea(690, 400, (905, 400), 112, 3)
     picture = Image.alpha_composite(picture.convert("RGBA"), caption_layer(
         painter, section["headline"], YELLOW, area, THUMBNAIL)).convert("RGB")
@@ -523,14 +553,16 @@ def render_bulletin(script: dict, parts: list[dict], clips: list[list[dict]]) ->
     # A breaking bulletin has a red headline bar.
     look = ({"label": banner_label("bulletin", True), "bar": (150, 10, 26)} if script.get("breaking")
             else {"label": banner_label("bulletin", False)})
-    opening = sections[1]["headline"] if script.get("breaking") else INTRO_HEADLINE
+    opening = english_only(sections[1].get("chapter", ""), INTRO_HEADLINE) if script.get("breaking") else INTRO_HEADLINE
     bases, strips = [], []
     for section in sections:
         story = None if section["story"] is None else stories[section["story"]]
         tile = _topic_tile(painter, 0 if story is None else section["story"] + 1,
                            story and story["category"])
         bases.append(np.array(_wide_base(painter, background, closed, tile)))
-        strips.append(_wide_strip(painter, section.get("headline", opening),
+        bar_text = english_only(section.get("chapter", ""),
+                                story.get("subject", "") if story else opening) or opening
+        strips.append(_wide_strip(painter, bar_text,
                                   story["source"] if story else "", **look))
     panels = [Image.fromarray(base[:, :PANEL[0]]) for base in bases]
     spot = (MOUTH_BOX[0] * 3 // 4, (MOUTH_BOX[1] - PANEL_TOP) * 3 // 4)
@@ -576,9 +608,13 @@ def render_bulletin(script: dict, parts: list[dict], clips: list[list[dict]]) ->
                 continue
             if changed:
                 frame = bases[section].copy()
-                layer = caption_layer(painter, text, WHITE, WIDE_TEXT, strips[section].size)
-                strip = np.array(Image.alpha_composite(strips[section].convert("RGBA"), layer)
-                                 .convert("RGB"))
+                caption = subtitle_text(text)
+                if caption:
+                    layer = caption_layer(painter, caption, WHITE, WIDE_TEXT, strips[section].size)
+                    strip = np.array(Image.alpha_composite(strips[section].convert("RGBA"), layer)
+                                     .convert("RGB"))
+                else:
+                    strip = np.array(strips[section])
             panel = panels[section].copy()
             panel.paste(small_mouth(number), spot)
             # Zooming around the bottom right corner keeps the seam to the background still.

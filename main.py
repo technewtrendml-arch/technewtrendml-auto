@@ -97,7 +97,7 @@ def news_script(names: list[str]) -> dict | None:
     articles = fetch_news()
     print(f"  {len(articles)} fresh stories")
     if not articles:
-        print("Nothing new in the last 12 hours, so there is no video this time.")
+        print("Nothing new found, so there is no video this time.")
         return None
     print("2/5 Choosing stories and writing the scripts")
     return generate_script(articles, "reel" in names, "bulletin" in names)
@@ -137,8 +137,7 @@ def main() -> int:
             articles = fetch_news()
             report_events(articles, options.dry_run)
         # Fail before the slow work if a key is missing.
-        for key in ("GEMINI_API_KEY", "PIXABAY_API_KEY"):
-            setting(key)
+        setting("GEMINI_API_KEY")
         platforms = ["Instagram", "YouTube"] if options.dry_run else open_platforms()
         names = [name for name in names if set(UPLOADS[name]) & set(platforms)]
         if not names:

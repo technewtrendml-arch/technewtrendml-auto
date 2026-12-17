@@ -1058,6 +1058,7 @@ class Footage(unittest.TestCase):
                 ("Kia EV9 electric SUV", "red car, electric, suv", True, False),
                 ("Kia EV9 electric SUV", "kia, ev6, electric, car", True, False),
                 ("Tesla car", "tesla, coil, electricity", True, False),
+                ("office security risk", "office, security, risk", True, False),
                 ("server room", "server, room, data", False, True),
                 ("charging station", "charging, station, car", False, False),
                 ("electric plug", "oven, kitchen, food, heat, cook, pan, electric, plug", False, False),
@@ -1066,20 +1067,41 @@ class Footage(unittest.TestCase):
                 self.assertEqual(media.shows(search, about, subject), good)
 
     def test_channel_name_when_nothing_fits(self):
-        story = {"subject": "Kia EV9", "broll": ["car showroom"], "category": "cars"}
+        story = {"subject": "Kia EV9", "broll": ["car showroom", "office risk"], "category": "cars"}
         wrong = {"id": "1", "about": "car, showroom, woman", "duration": 9, "credit": "",
                  "file": {"url": "x", "width": 1920, "height": 1080}}
         with tempfile.TemporaryDirectory() as name, mock.patch.object(media, "WORK_DIR", Path(name)), \
-                mock.patch.object(media, "_pixabay", return_value=[wrong]), \
-                mock.patch.object(media, "_pexels", return_value=[]), \
+                mock.patch.object(media, "_pixabay", return_value=[wrong]) as pixabay, \
+                mock.patch.object(media, "_pexels", return_value=[]) as pexels, \
                 mock.patch.object(media, "find_creative_commons", return_value=[]), \
                 mock.patch.object(media, "brand_clip", return_value=Path("channel_name.mp4")), \
-                mock.patch.dict("os.environ", PIXABAY_API_KEY="k"), contextlib.redirect_stdout(io.StringIO()):
+                contextlib.redirect_stdout(io.StringIO()):
             clips = media.download_backgrounds([story])
+        # Never falls back to generic Pixabay/Pexels stock media; only clean channel branding.
+        pixabay.assert_not_called()
+        pexels.assert_not_called()
         self.assertEqual([c["path"].name for c in clips[0]], ["channel_name.mp4"])
         # It rolls on without cuts, also from one section to the next.
         plan = render.clip_plan([(0, 4, clips[0]), (4, 20, clips[0])], 3.5, 600)
         self.assertEqual(plan, [(Path("channel_name.mp4"), 0, 600)])
+
+    def test_no_malayalam_subtitles_or_text_cards(self):
+        with mock.patch.dict("os.environ", SHOW_SUBTITLES=""):
+            self.assertFalse(render.subtitles_enabled())
+            self.assertEqual(render.subtitle_text("Apple launches new MacBook"), "")
+            self.assertEqual(render.subtitle_text("പുതിയ ഫോൺ എത്തി"), "")
+        with mock.patch.dict("os.environ", SHOW_SUBTITLES="true"):
+            self.assertTrue(render.subtitles_enabled())
+            self.assertEqual(render.subtitle_text("Apple launches new MacBook"), "Apple launches new MacBook")
+            self.assertEqual(render.subtitle_text("Apple പുതിയ ഫോൺ എത്തി"), "")
+        self.assertEqual(render.english_only("BMW iX5 ചൈനയിൽ", "BMW iX5 EV"), "BMW iX5 EV")
+        self.assertEqual(render.english_only("BMW iX5 EV Details", "TOP TECH NEWS"), "BMW iX5 EV Details")
+        painter = render.TextPainter()
+        with mock.patch.dict("os.environ", SHOW_SUBTITLES=""):
+            bands = render._cutaway_bands(painter, "പുതിയ വാർത്ത", "Reuters")
+        # Only the top source/handle band is blended when subtitles are off (no bottom caption band).
+        self.assertEqual(len(bands), 1)
+        self.assertEqual(bands[0][0], slice(*render.CUTAWAY_TOP))
 
     def test_short_announces_no_next_story(self):
         check = generate_script._check_outro
@@ -1094,6 +1116,7 @@ class Footage(unittest.TestCase):
         self.assertTrue(media.off_topic("car driving", "car, road, forest, landscape"))
         self.assertTrue(media.off_topic("laptop", "laptop, green screen, channel"))
         self.assertTrue(media.off_topic("laptop", "laptop, subscribe, button"))
+        self.assertTrue(media.off_topic("cyber attack", "office, risk, graphic, corporate"))
         self.assertFalse(media.off_topic("car driving", "car, road, highway"))
         self.assertFalse(media.off_topic("forest fire drone", "forest, drone"))
 
