@@ -776,16 +776,21 @@ class Writer:
     def __init__(self, live: bool = False):
         """live=True: short waits, and the small models first. They answer faster and leave the
         daily limit of the better ones to the videos."""
-        options = types.HttpOptions(
-            api_version="v1beta", timeout=25_000 if live else 180_000,
+        fast_options = types.HttpOptions(
+            api_version="v1beta", timeout=25_000 if live else 60_000,
             # A busy model is skipped at once; the loop below comes back to it.
+            retry_options=types.HttpRetryOptions(attempts=1))
+        slow_options = types.HttpOptions(
+            api_version="v1beta", timeout=25_000 if live else 180_000,
             retry_options=types.HttpRetryOptions(attempts=1))
         models = dict.fromkeys([setting("GEMINI_MODEL", False) or DEFAULT_MODEL, DEFAULT_MODEL,
                                 *FALLBACK_MODELS])
         if live:
             models = sorted((m for m in models if m != GEMMA), key=lambda model: "lite" not in model)
         # One key only: keys of more accounts would get around the free limits.
-        self.client = genai.Client(api_key=setting("GEMINI_API_KEY"), http_options=options)
+        key = setting("GEMINI_API_KEY")
+        self.client = genai.Client(api_key=key, http_options=fast_options)
+        self.slow_client = genai.Client(api_key=key, http_options=slow_options)
         self.models = list(models)
         self.outside = [] if live else [
             provider for provider in (
@@ -835,11 +840,16 @@ class Writer:
         for round_number in range(rounds):
             wait_for_good = patient and round_number < PATIENCE and (
                 bool(self.outside) or any("lite" not in m for m in self.models))
-            for model in sorted(self.models, key=lambda m: small and m != GEMMA):
+            if schema in (Choice, Scores):
+                order = sorted(self.models, key=lambda m: "lite" not in m)
+            else:
+                order = sorted(self.models, key=lambda m: small and m != GEMMA)
+            for model in order:
                 if (careful or wait_for_good) and "lite" in model:
                     continue  # the small models overlook errors, tried on a real one
                 try:
-                    reply = self.client.models.generate_content(
+                    client = self.slow_client if model == GEMMA else self.client
+                    reply = client.models.generate_content(
                         model=model, contents=contents, config=config)
                     print(f"  {schema.__name__}: {model}")
                     return _json_object(reply.text or "")
@@ -863,7 +873,7 @@ class Writer:
                     not careful or "lite" not in model for model in self.models):
                 break
             if round_number < rounds - 1:
-                time.sleep(20 * (round_number + 1))
+                time.sleep(min(60, 20 * (round_number + 1)))
         raise PipelineError("No Gemini model is free for the fact check, so nothing is made"
                             if careful else f"No Gemini model answered: {problem}")
 
@@ -876,7 +886,7 @@ class Writer:
                   + "\nSCRIPT\n" + json.dumps(shown, ensure_ascii=False))
         parsed = None
         for attempt in range(2):
-            reply = self.reply(prompt, Review, rounds=6, careful=True)
+            reply = self.reply(prompt, Review, rounds=8, careful=True)
             try:
                 parsed = Review.model_validate_json(_json_object(reply))
                 break

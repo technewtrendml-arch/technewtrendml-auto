@@ -436,8 +436,10 @@ class Script(unittest.TestCase):
             writer = generate_script.Writer()
             writer.reply("x", Reel)
             writer.reply("x", generate_script.Changes, small=True)
+            writer.reply("x", generate_script.Choice)
             self.assertNotIn(generate_script.GEMMA, generate_script.Writer(live=True).models)
-        self.assertEqual(asked, [generate_script.DEFAULT_MODEL, generate_script.GEMMA])
+        self.assertEqual(asked[:2], [generate_script.DEFAULT_MODEL, generate_script.GEMMA])
+        self.assertIn("lite", asked[2])
 
     def test_a_script_waits_for_a_good_model(self):
         asked = []
