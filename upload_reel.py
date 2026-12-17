@@ -156,13 +156,13 @@ def build_caption(script: dict) -> str:
     return caption
 
 
-def upload_reel(script: dict, dry_run: bool) -> None:
+def upload_reel(script: dict, dry_run: bool) -> str | None:
     if "ig_script" not in script or not REEL_FILE.exists():
         raise PipelineError(f"{REEL_FILE} does not exist. Run: python main.py --dry-run")
     caption = build_caption(script)
     if dry_run:
         print(f"DRY RUN: nothing was uploaded to Instagram.\nVideo: {REEL_FILE}\nCaption:\n{caption}")
-        return
+        return None
     used = [script["stories"][s["story"]] for s in script["ig_script"]["sections"]
             if s["story"] is not None]
     if already_posted(used, "instagram"):
@@ -190,6 +190,7 @@ def upload_reel(script: dict, dry_run: bool) -> None:
         except ApiError:
             pass  # the reel is live; only its link is missing
     print(f"Posted: {link or 'see your Instagram profile'}")
+    return link or None
 
 
 def main() -> int:
