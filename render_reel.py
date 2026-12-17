@@ -26,7 +26,16 @@ WHITE, YELLOW, CYAN, RED = (255, 255, 255), (255, 221, 51), (64, 214, 255), (200
 OPEN_FILE = ROOT / "assets" / "anchor_base.png"  # mouth open
 CLOSED_FILE = ROOT / "assets" / "anchor_closed.png"
 BADGE = "BREAKING NEWS"
+BULLETIN_BANNER = "TECH BULLETIN"
+SHORT_BANNER = "TECH UPDATE"
 BREATH_SECONDS = 4.5
+
+
+def banner_label(name: str, breaking: bool = False) -> str:
+    """Lower banner label for each mode: breaking news, widescreen bulletin, or vertical short."""
+    if breaking:
+        return BADGE
+    return BULLETIN_BANNER if name == "bulletin" else SHORT_BANNER
 
 # ---- 9:16 reel. Positions were measured on anchor_base.png at this size.
 REEL = (1080, 1920)
@@ -296,7 +305,7 @@ def render_reel(script: dict, parts: list[dict], clips: list[list[dict]]) -> Pat
     closed, opened = _anchor(CLOSED_FILE), _anchor(OPEN_FILE)
     studio, screen = closed.copy(), _Screen()
     _write(studio, painter, BADGE, 42, TOP_TAB, WHITE)
-    _write(studio, painter, "12 HOUR UPDATE", 36, BOTTOM_TAB, WHITE)
+    _write(studio, painter, banner_label("reel", bool(script.get("breaking"))), 36, BOTTOM_TAB, WHITE)
     # The source badge follows the story that is being told.
     studios = []
     for section in sections:
@@ -339,7 +348,8 @@ def _topic_tile(painter: TextPainter, number: int, category: str) -> Image.Image
     shade = np.linspace(0, 1, height)[:, None, None]
     tile = Image.fromarray((np.array([10, 40, 78]) * (1 - shade) + np.array([4, 12, 30]) * shade)
                            .repeat(width, 1).astype(np.uint8))
-    _write(tile, painter, str(number) if number else "12H", 190 if number else 120, (width / 2, 170), CYAN)
+    heading, size = (str(number), 190) if number else ("TECH", 96)
+    _write(tile, painter, heading, size, (width / 2, 170), CYAN)
     label = CATEGORIES[category]["label"] if category else "വാർത്തകൾ"
     lines = label.split(" & ")
     for row, line in enumerate(lines):
@@ -382,7 +392,7 @@ def _wide_base(painter, background, closed, tile, badge: str = BADGE) -> Image.I
     return base
 
 
-def _wide_strip(painter: TextPainter, headline: str, source: str, label: str = "12 HOUR UPDATE",
+def _wide_strip(painter: TextPainter, headline: str, source: str, label: str = BULLETIN_BANNER,
                 bar=(14, 22, 40)) -> Image.Image:
     """The banner without its caption: headline bar above, dark blue field below."""
     width, height = WIDE[0], WIDE[1] - STRIP_TOP
@@ -394,7 +404,10 @@ def _wide_strip(painter: TextPainter, headline: str, source: str, label: str = "
     draw.rectangle((0, 62, width, 65), fill=CYAN)
     draw.rectangle((0, 0, width, 2), fill=RED)
     draw.polygon([(0, 2), (330, 2), (300, 62), (0, 62)], fill=RED)
-    _write(strip, painter, label, 30, (152, 32), WHITE)
+    label_size = 30
+    while painter.width(label, label_size) > 280 and label_size > 20:
+        label_size -= 2
+    _write(strip, painter, label, label_size, (152, 32), WHITE)
     room = 1540
     if source:
         text = f"Source: {source}"
@@ -508,8 +521,9 @@ def render_bulletin(script: dict, parts: list[dict], clips: list[list[dict]]) ->
     mouth = make_mouth(closed, opened, track.voice, SAMPLE_RATE, FPS, count)
     background = _wide_background(closed)
     # A breaking bulletin has a red headline bar.
-    look = {"label": BADGE, "bar": (150, 10, 26)} if script.get("breaking") else {}
-    opening = sections[1]["headline"] if look else INTRO_HEADLINE
+    look = ({"label": banner_label("bulletin", True), "bar": (150, 10, 26)} if script.get("breaking")
+            else {"label": banner_label("bulletin", False)})
+    opening = sections[1]["headline"] if script.get("breaking") else INTRO_HEADLINE
     bases, strips = [], []
     for section in sections:
         story = None if section["story"] is None else stories[section["story"]]

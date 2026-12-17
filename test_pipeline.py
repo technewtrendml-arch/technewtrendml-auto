@@ -160,9 +160,14 @@ class Script(unittest.TestCase):
             with self.subTest(bad), self.assertRaises(ValueError):
                 self.reel(**bad)
         for bad in ({"stories": []}, {"title": "Tesla വില 999"}, {"intro": "Hello"}, {"title": "Tesla വാ" + "ാ" * 60},
-                    {"title": "Tesla only"}, {"intro": spoken(220, "നമസ്കാരം, ")}, {"intro": spoken(220)}, {"outro": spoken(220)}):
+                    {"title": "Tesla only"}, {"intro": spoken(220, "നമസ്കാരം, ")}, {"intro": spoken(220)}, {"outro": spoken(220)},
+                    {"intro": spoken(220, "കഴിഞ്ഞ 12 മണിക്കൂറിനകം വന്ന വാർത്ത, ടെക് ന്യൂ ട്രെൻഡ് എംഎൽ ")}):
             with self.subTest(bad), self.assertRaises(ValueError):
                 self.bulletin(**bad)
+        self.assertEqual(render.banner_label("bulletin"), "TECH BULLETIN")
+        self.assertEqual(render.banner_label("reel"), "TECH UPDATE")
+        self.assertEqual(render.banner_label("bulletin", breaking=True), "BREAKING NEWS")
+        self.assertEqual(render.banner_label("reel", breaking=True), "BREAKING NEWS")
 
     def test_bulletin_is_only_named_when_it_is_there(self):
         now = datetime(2026, 12, 17, 3, tzinfo=timezone.utc)
