@@ -79,5 +79,50 @@
     "platform": "youtube_short",
     "media_id": "tmCwSGgAeBg",
     "posted_at": "2026-12-18T03:22:28+00:00"
+  },
+  {
+    "url": "insideevs.com/news/819329/denza-byd-nurburgring-lap-record",
+    "title": "Porsche Couldn’t Hold Off China At The Nurburgring For Long",
+    "normalized_title": "china couldn hold long nurburgring off porsche t",
+    "source": "InsideEVs",
+    "platform": "youtube",
+    "media_id": "-6jnIS1g_y0",
+    "posted_at": "2026-12-18T10:20:20+00:00"
+  },
+  {
+    "url": "gsmarena.com/eu_hits_tiktok_with_a_massive_fine_over_its_addictive_design-news-75966.php",
+    "title": "EU hits TikTok with a massive fine over its addictive design",
+    "normalized_title": "addictive design eu fine hits massive over tiktok",
+    "source": "GSMArena",
+    "platform": "youtube",
+    "media_id": "-6jnIS1g_y0",
+    "posted_at": "2026-12-18T10:20:20+00:00"
+  },
+  {
+    "url": "theregister.com/patches/2026/12/17/cisco-inferno-100-rated-firewall-flaw-already-under-attack/5317544",
+    "title": "Cisco inferno: 10.0-rated firewall flaw already under attack",
+    "normalized_title": "0 10 already attack cisco firewall flaw inferno rated under",
+    "source": "The Register",
+    "platform": "youtube",
+    "media_id": "-6jnIS1g_y0",
+    "posted_at": "2026-12-18T10:20:20+00:00"
+  },
+  {
+    "url": "sciencealert.com/massive-first-physicists-achieve-record-breaking-superconductivity-at-temperatures-close-to-freezing",
+    "title": "Breaking: Physicists Achieve Record-Breaking Superconductivity at Temperatures Close to Freezing",
+    "normalized_title": "achieve breaking close freezing physicists record superconductivity temperatures",
+    "source": "ScienceAlert",
+    "platform": "youtube",
+    "media_id": "-6jnIS1g_y0",
+    "posted_at": "2026-12-18T10:20:20+00:00"
+  },
+  {
+    "url": "engadget.com/2350156/block-fined-1-billion-cash-app-fast-lane-for-dirty-money",
+    "title": "Block is fined nearly $1 billion for allowing Cash App to become 'a fast lane for dirty money'",
+    "normalized_title": "1 allowing app become billion block cash dirty fast fined lane money nearly",
+    "source": "Engadget",
+    "platform": "youtube",
+    "media_id": "-6jnIS1g_y0",
+    "posted_at": "2026-12-18T10:20:20+00:00"
   }
 ]
