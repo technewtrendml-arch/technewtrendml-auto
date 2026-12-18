@@ -1091,17 +1091,106 @@ class Footage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name, mock.patch.object(media, "WORK_DIR", Path(name)), \
                 mock.patch.object(media, "_pixabay", return_value=[wrong]) as pixabay, \
                 mock.patch.object(media, "_pexels", return_value=[]) as pexels, \
+                mock.patch.object(media, "find_article_photos", return_value=[]), \
                 mock.patch.object(media, "find_creative_commons", return_value=[]), \
+                mock.patch.object(media, "find_wikimedia_images", return_value=[]), \
                 mock.patch.object(media, "brand_clip", return_value=Path("channel_name.mp4")), \
                 contextlib.redirect_stdout(io.StringIO()):
             clips = media.download_backgrounds([story])
-        # Never falls back to generic Pixabay/Pexels stock media; only clean channel branding.
+        # Never falls back to generic Pixabay/Pexels stock media; only clean channel branding as last resort.
         pixabay.assert_not_called()
         pexels.assert_not_called()
         self.assertEqual([c["path"].name for c in clips[0]], ["channel_name.mp4"])
         # It rolls on without cuts, also from one section to the next.
         plan = render.clip_plan([(0, 4, clips[0]), (4, 20, clips[0])], 3.5, 600)
         self.assertEqual(plan, [(Path("channel_name.mp4"), 0, 600)])
+
+    def test_article_photo_extraction_and_logo_filtering(self):
+        html = """<html><head>
+            <meta property="og:image" content="https://cdn.example.com/assets/site-logo.png">
+            <meta name="twitter:image" content="/images/bmw-ix5-exterior-hero.jpg">
+        </head><body><article>
+            <img src="/icons/author-avatar.png" alt="Author avatar">
+            <img src="/static/brand-mark.svg" alt="Site logo">
+            <img src="/images/tiny-thumb.jpg" width="80" height="80" alt="Thumb">
+            <img srcset="/images/bmw-ix5-small.jpg 400w, /images/bmw-ix5-interior-1600.jpg 1600w" alt="BMW iX5 cabin">
+        </article></body></html>"""
+        found = media.extract_article_images(html, "https://news.example.com/cars/bmw-ix5", "BMW iX5 electric SUV")
+        urls = [item["url"] for item in found]
+        self.assertEqual(urls, [
+            "https://news.example.com/images/bmw-ix5-exterior-hero.jpg",
+            "https://news.example.com/images/bmw-ix5-interior-1600.jpg",
+        ])
+        for bad in ("https://x.com/site-logo.png", "https://x.com/favicon.ico",
+                    "https://x.com/og-default.jpg", "https://x.com/pic.svg", "data:image/png;base64,abc"):
+            self.assertTrue(media.is_generic_logo(bad))
+        self.assertFalse(media.is_generic_logo("https://cdn.gsmarena.com/imgroot/news/26/12/redmi-pad-3.jpg"))
+        # validate_photo rejects tiny, flat solid-color, and transparent logo graphics, and accepts real photos.
+        def png_bytes(img):
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return buf.getvalue()
+
+        with self.assertRaisesRegex(media.PipelineError, "too small"):
+            media.validate_photo(png_bytes(Image.new("RGB", (200, 200), (80, 90, 100))))
+        with self.assertRaisesRegex(media.PipelineError, "solid-color"):
+            media.validate_photo(png_bytes(Image.new("RGB", (1200, 800), (20, 40, 80))))
+        with self.assertRaisesRegex(media.PipelineError, "transparent"):
+            media.validate_photo(png_bytes(Image.new("RGBA", (1200, 800), (20, 40, 80, 0))))
+        # Realistic photo with smooth shading passes and animates into a 1920x1080 Ken Burns clip without brand fallback.
+        grad_x = np.linspace(20, 230, 1280, dtype=np.uint8)[None, :, None]
+        grad_y = np.linspace(30, 210, 720, dtype=np.uint8)[:, None, None]
+        photo_arr = np.concatenate([np.broadcast_to(grad_x, (720, 1280, 1)),
+                                    np.broadcast_to(grad_y, (720, 1280, 1)),
+                                    np.broadcast_to(255 - grad_x, (720, 1280, 1))], axis=2)
+        photo = media.validate_photo(png_bytes(Image.fromarray(photo_arr)))
+        with tempfile.TemporaryDirectory() as name:
+            clip_path = Path(name) / "kenburns.mp4"
+            media._photo_to_clip(photo, clip_path, seconds=2, zoom_in=True)
+            self.assertTrue(clip_path.exists() and clip_path.stat().st_size > 1000)
+            # When Priority 1 succeeds, channel_name.mp4 is NOT used.
+            story = {"subject": "BMW iX5", "url": "https://news.example.com/bmw", "source": "CarNewsChina"}
+            article_clip = [{"id": "article-1", "url": "https://news.example.com/bmw.jpg", "credit": "Photo: CarNewsChina"}]
+            with mock.patch.object(media, "WORK_DIR", Path(name)), \
+                    mock.patch.object(media, "find_article_photos", return_value=article_clip), \
+                    mock.patch.object(media, "_download_photo_clip",
+                                      lambda c, p, **_: media.shutil.copy(clip_path, p)), \
+                    mock.patch.object(media, "find_creative_commons", return_value=[]), \
+                    mock.patch.object(media, "find_wikimedia_images", return_value=[]), \
+                    mock.patch.object(media, "brand_clip") as brand, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                clips = media.download_backgrounds([story])
+            brand.assert_not_called()
+            self.assertEqual(len(clips[0]), 1)
+            self.assertEqual(clips[0][0]["credit"], "Photo: CarNewsChina")
+
+    def test_wikimedia_verified_images(self):
+        payload = {"query": {"pages": {
+            "1": {"pageid": 1, "title": "File:BMW_iX5_Hydrogen_front.jpg", "imageinfo": [{
+                "mime": "image/jpeg", "width": 1600, "height": 1000,
+                "thumburl": "https://upload.wikimedia.org/bmw-ix5.jpg",
+                "extmetadata": {"LicenseShortName": {"value": "CC BY-SA 4.0"},
+                                "Artist": {"value": "<span>Photographer</span>"},
+                                "ImageDescription": {"value": "BMW iX5 electric SUV"}}
+            }]},
+            "2": {"pageid": 2, "title": "File:BMW_logo.svg", "imageinfo": [{
+                "mime": "image/svg+xml", "width": 1200, "height": 1200,
+                "thumburl": "https://upload.wikimedia.org/bmw-logo.svg",
+                "extmetadata": {"LicenseShortName": {"value": "Public domain"}}
+            }]},
+            "3": {"pageid": 3, "title": "File:Random_car.jpg", "imageinfo": [{
+                "mime": "image/jpeg", "width": 1600, "height": 1000,
+                "thumburl": "https://upload.wikimedia.org/random.jpg",
+                "extmetadata": {"LicenseShortName": {"value": "CC BY 4.0"},
+                                "ImageDescription": {"value": "Red car on road"}}
+            }]},
+        }}}
+        reply = SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+        with mock.patch.object(media.requests, "get", return_value=reply):
+            found = media.find_wikimedia_images("BMW iX5 electric SUV")
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["url"], "https://upload.wikimedia.org/bmw-ix5.jpg")
+        self.assertIn("Wikimedia Commons", found[0]["credit"])
 
     def test_no_malayalam_subtitles_or_text_cards(self):
         with mock.patch.dict("os.environ", SHOW_SUBTITLES=""):

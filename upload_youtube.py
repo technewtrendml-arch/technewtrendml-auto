@@ -100,12 +100,11 @@ def build_details(script: dict, short: bool = False) -> dict:
         bulletin, stories, hashtags = script["yt_script"], script["stories"], HASHTAGS
     sources = [source for story in stories for source in (story, *story.get("more_sources", []))]
     credits = list(dict.fromkeys(bulletin.get("credits", [])))
-    stock = "Video: Pexels, Pixabay" if setting("PEXELS_API_KEY", False) else "Video: Pixabay"
     blocks = [bulletin["description"],
               "\n".join(bulletin.get("chapters", [])),
               "വാർത്താ ഉറവിടങ്ങൾ:\n" + "\n".join(
                   f"• {s['source']}: {s['url']}" for s in sources),
-              "\n".join([stock, *credits]),
+              "\n".join(credits),
               "The script, voice and presenter are made with AI."]
     text = re.sub(r"[<>]", "", "\n\n".join(block for block in blocks if block))
     room = MAX_DESCRIPTION_BYTES - len(hashtags.encode()) - 2

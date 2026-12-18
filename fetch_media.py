@@ -1,5 +1,6 @@
 """Record the voice, and find copyright-free video that really shows each story."""
 import base64
+import hashlib
 import io
 import json
 import re
@@ -7,10 +8,13 @@ import shutil
 import time
 import wave
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 import google.auth
 import imageio_ffmpeg
+import numpy as np
 import requests
+from bs4 import BeautifulSoup
 from google import genai
 from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import GoogleAuthError
@@ -18,6 +22,7 @@ from google.cloud import texttospeech
 from google.genai import types
 from google.genai._interactions_errors import APIConnectionError, APIStatusError
 from google.oauth2 import service_account
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from common import ROOT, WORK_DIR, PipelineError, run_ffmpeg, setting
 from brand_clip import brand_clip, is_brand
@@ -41,6 +46,21 @@ SAMPLE_RATE = 44_100
 PIXABAY_URL = "https://pixabay.com/api/videos/"
 PEXELS_URL = "https://api.pexels.com/v1/videos/search"
 YOUTUBE_URL = "https://www.googleapis.com/youtube/v3"
+WIKIMEDIA_URL = "https://commons.wikimedia.org/w/api.php"
+ARTICLE_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
+WIKIMEDIA_HEADERS = {"User-Agent": "TechNewTrendML/1.0 (https://github.com/technewtrendml-arch/technewtrendml-auto)"}
+MIN_PHOTO_W, MIN_PHOTO_H = 600, 340
+MAX_PHOTO_BYTES = 15 * 1024 * 1024
+KEN_BURNS_SECONDS = 12
+LOGO_PATTERNS = re.compile(
+    r"(?:^|[/_\-.])(?:logo|logos|favicon|icon|icons|avatar|author|profile|badge|placeholder|"
+    r"default|fallback|sprite|newsletter|subscribe|pixel|tracker|1x1|blank|spinner|loading|"
+    r"masthead|wordmark|brand[-_]?mark|site[-_]?icon|og[-_]?default|share[-_]?default|"
+    r"social[-_]?card|gravatar|generic|header[-_]?logo|footer[-_]?logo|watermark)(?:[/_\-.]|$)",
+    re.I,
+)
+BAD_IMAGE_EXT = (".svg", ".ico", ".gif")
 # Another car or phone than the one in the news misleads. Such clips must carry the name of the subject.
 PRODUCTS = set("car cars vehicle vehicles automobile auto suv truck bike motorcycle scooter steering dashboard "
                "showroom phone phones smartphone smartphones mobile cellphone iphone android tablet ipad laptop "
@@ -427,6 +447,197 @@ def _download(url: str, path: Path) -> None:
     run_ffmpeg("-i", path, "-t", 1, "-f", "null", "-")  # is it playable?
 
 
+def is_generic_logo(url: str, alt: str = "") -> bool:
+    """True when an image URL or alt text looks like a site logo, avatar, icon or placeholder."""
+    if not url or url.startswith("data:"):
+        return True
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https"):
+        return True
+    path = parsed.path.lower()
+    if any(path.endswith(ext) for ext in BAD_IMAGE_EXT):
+        return True
+    return bool(LOGO_PATTERNS.search(path) or LOGO_PATTERNS.search(alt or ""))
+
+
+def _largest_srcset(srcset: str) -> str:
+    best_url, best_w = "", -1
+    for part in (srcset or "").split(","):
+        tokens = part.strip().split()
+        if not tokens:
+            continue
+        width = int(tokens[1][:-1]) if len(tokens) > 1 and tokens[1].endswith("w") and tokens[1][:-1].isdigit() else 0
+        if width >= best_w:
+            best_url, best_w = tokens[0], width
+    return best_url
+
+
+def extract_article_images(html: bytes | str, page_url: str, subject: str = "") -> list[dict]:
+    """Extract real hero/product photo URLs from an article page, filtering out logos and icons."""
+    page = BeautifulSoup(html, "html.parser")
+    found, seen, seen_stems = [], set(), set()
+
+    def _stem(url: str) -> str:
+        name = Path(urlsplit(url).path).stem.lower()
+        name = re.sub(r"^(?:l|m|s|xl|thumb)-", "", name)
+        return re.sub(r"-\d{2,4}x\d{2,4}$", "", name)
+
+    def add(raw_url: str, alt: str = "", priority: int = 1) -> None:
+        raw_url = (raw_url or "").strip()
+        if not raw_url:
+            return
+        full = urljoin(page_url, raw_url)
+        stem = _stem(full)
+        if full in seen or (stem and stem in seen_stems) or is_generic_logo(full, alt):
+            return
+        seen.add(full)
+        if stem:
+            seen_stems.add(stem)
+        score = relevance(subject, f"{alt} {urlsplit(full).path.replace('-', ' ').replace('_', ' ')}") if subject else 0.0
+        found.append({"url": full, "alt": (alt or "").strip(), "priority": priority, "score": score})
+
+    for attr, names in (("property", ("og:image:secure_url", "og:image")),
+                        ("name", ("twitter:image", "twitter:image:src"))):
+        for name in names:
+            for tag in page.find_all("meta", attrs={attr: name}):
+                add(tag.get("content", ""), priority=0)
+
+    container = page.find("article") or page.find("main") or page
+    for img in container.find_all("img"):
+        # Skip tiny explicit icon/avatar dimensions declared in markup.
+        try:
+            w, h = int(str(img.get("width", "0")).rstrip("px")), int(str(img.get("height", "0")).rstrip("px"))
+            if (w and w < 300) or (h and h < 200):
+                continue
+        except ValueError:
+            pass
+        candidate = (img.get("data-src") or img.get("data-lazy-src")
+                     or _largest_srcset(img.get("srcset", "")) or img.get("src") or "")
+        add(candidate, img.get("alt", ""), priority=1)
+
+    found.sort(key=lambda item: (item["priority"], -item["score"]))
+    return [{"url": item["url"], "alt": item["alt"]} for item in found[:5]]
+
+
+def validate_photo(raw: bytes) -> Image.Image:
+    """Open and verify a downloaded image is a real high-res photo, not a tiny icon or flat logo."""
+    if not raw or len(raw) > MAX_PHOTO_BYTES:
+        raise PipelineError("image empty or too large")
+    try:
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(raw)))
+        image.load()
+    except (UnidentifiedImageError, OSError, ValueError) as error:
+        raise PipelineError(f"not a readable image ({type(error).__name__})") from error
+    width, height = image.size
+    if width < MIN_PHOTO_W or height < MIN_PHOTO_H:
+        raise PipelineError(f"image too small ({width}x{height})")
+    ratio = width / height
+    if not 0.5 <= ratio <= 3.0:
+        raise PipelineError(f"unusual image aspect ratio ({ratio:.2f})")
+    if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
+        alpha = np.array(image.convert("RGBA"))[..., 3]
+        if float((alpha < 200).mean()) > 0.30:
+            raise PipelineError("transparent graphic/logo rejected")
+    rgb = image.convert("RGB")
+    if float(np.array(rgb.resize((160, 90)), dtype=np.float32).std(axis=(0, 1)).mean()) < 12.0:
+        raise PipelineError("flat solid-color graphic/logo rejected")
+    return rgb
+
+
+def _photo_to_clip(photo: Image.Image, path: Path, seconds: int = KEN_BURNS_SECONDS,
+                   zoom_in: bool = True) -> None:
+    """Animate a real photo with a subtle, broadcast-grade Ken Burns zoom and pan (1920x1080, 30fps)."""
+    frames = seconds * 30
+    still = path.with_suffix(".still.png")
+    temp = path.with_suffix(".tmp.mp4")
+    # Oversample to 2400x1350 first so sub-pixel zoompan motion stays sharp and jitter-free.
+    fitted = ImageOps.fit(photo, (2400, 1350), Image.Resampling.LANCZOS)
+    fitted.save(still)
+    if zoom_in:
+        zoom = f"1+0.08*on/{frames}"
+        pan_x = f"iw/2-(iw/zoom/2)+(on/{frames})*40-20"
+    else:
+        zoom = f"1.08-0.08*on/{frames}"
+        pan_x = f"iw/2-(iw/zoom/2)-(on/{frames})*40+20"
+    vf = f"zoompan=z='{zoom}':x='{pan_x}':y='ih/2-(ih/zoom/2)':d={frames}:s=1920x1080:fps=30,format=yuv420p"
+    try:
+        run_ffmpeg("-i", still, "-vf", vf, "-t", seconds, "-an",
+                   "-c:v", "libx264", "-preset", "veryfast", "-crf", 18, temp)
+        temp.replace(path)
+    finally:
+        still.unlink(missing_ok=True)
+        temp.unlink(missing_ok=True)
+
+
+def _download_photo_clip(clip: dict, path: Path, zoom_in: bool = True) -> None:
+    headers = clip.get("headers") or ARTICLE_HEADERS
+    response = requests.get(clip["url"], headers=headers, timeout=30)
+    response.raise_for_status()
+    content_type = (response.headers.get("Content-Type") or "").lower()
+    if content_type and not content_type.startswith("image/") and "octet-stream" not in content_type:
+        raise PipelineError(f"not an image ({content_type[:40]})")
+    photo = validate_photo(response.content)
+    _photo_to_clip(photo, path, zoom_in=zoom_in)
+
+
+def find_article_photos(story: dict) -> list[dict]:
+    """Priority 1: extract real hero/product photos directly from the source news article."""
+    url = (story.get("url") or "").strip()
+    if not url:
+        return []
+    try:
+        response = requests.get(url, headers=ARTICLE_HEADERS, timeout=25)
+        response.raise_for_status()
+    except requests.RequestException as error:
+        print(f"  Article page fetch skipped ({type(error).__name__})")
+        return []
+    candidates = extract_article_images(response.content, response.url or url, story.get("subject", ""))
+    source = story.get("source", "")
+    credit = f"Photo: {source}" if source else ""
+    return [{"id": f"article-{hashlib.sha1(item['url'].encode()).hexdigest()[:12]}",
+             "url": item["url"], "credit": credit, "headers": ARTICLE_HEADERS}
+            for item in candidates]
+
+
+def find_wikimedia_images(subject: str) -> list[dict]:
+    """Priority 2: verified Creative Commons / Public Domain photos from Wikimedia Commons."""
+    if not subject or not shows(subject, subject, True):
+        return []
+    response = requests.get(WIKIMEDIA_URL, headers=WIKIMEDIA_HEADERS, timeout=25, params={
+        "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
+        "gsrsearch": f"{subject} filetype:bitmap", "gsrlimit": 12,
+        "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 1920,
+    })
+    response.raise_for_status()
+    pages = (response.json().get("query") or {}).get("pages") or {}
+    results = []
+    for page in pages.values():
+        title = (page.get("title") or "").removeprefix("File:")
+        info = (page.get("imageinfo") or [{}])[0]
+        mime = (info.get("mime") or "").lower()
+        width, height = info.get("width") or 0, info.get("height") or 0
+        url = info.get("thumburl") or info.get("url") or ""
+        if mime not in ("image/jpeg", "image/png", "image/webp") or width < 800 or height < 450:
+            continue
+        if not 0.6 <= width / height <= 2.5 or is_generic_logo(url, title):
+            continue
+        meta = info.get("extmetadata") or {}
+        licence = (meta.get("LicenseShortName") or {}).get("value", "")
+        if not re.search(r"\b(?:cc|public domain|pd|cc0)\b", licence, re.I):
+            continue
+        desc = re.sub(r"<[^>]+>", " ", (meta.get("ImageDescription") or {}).get("value", ""))
+        about = f"{title.replace('_', ' ')} {desc}"
+        if not shows(subject, about, True) or off_topic(subject, about):
+            continue
+        artist = re.sub(r"<[^>]+>", "", (meta.get("Artist") or {}).get("value", "")).strip()[:60]
+        clean_title = title.rsplit(".", 1)[0].replace("_", " ")[:60]
+        by = f" – {artist}" if artist else ""
+        results.append({"id": f"wikimedia-{page.get('pageid', hashlib.sha1(url.encode()).hexdigest()[:10])}",
+                        "url": url, "headers": WIKIMEDIA_HEADERS,
+                        "credit": f"\"{clean_title}\"{by}, {licence}, Wikimedia Commons"})
+    return results
+
+
 def _story_clips(story: dict, number: int, folder: Path, used: set[str]) -> list[dict]:
     clips = []
 
@@ -444,21 +655,37 @@ def _story_clips(story: dict, number: int, folder: Path, used: set[str]) -> list
         clips.append({"path": path, "credit": clip["credit"]})
         return True
 
-    # Only genuinely verified media matching the exact product/brand/event is allowed.
-    # Never fall back to generic Pixabay/Pexels stock B-roll (e.g. office clips or "RISK" graphics).
-    try:
-        for clip in find_creative_commons(story["subject"])[:2]:
-            if take(clip, _download_youtube):
-                break
-    except (requests.RequestException, PipelineError) as error:
-        print(f"  YouTube search failed ({error if isinstance(error, PipelineError) else type(error).__name__})")
-    if len(clips) < 3:  # no verified media, or too little: clean studio/channel branding only
+    # Priority 1: Real hero / product photos directly from the source news article (Ken Burns animated).
+    for clip in find_article_photos(story):
+        if len(clips) >= 2:
+            break
+        take(clip, lambda c, p, zin=(len(clips) % 2 == 0): _download_photo_clip(c, p, zoom_in=zin))
+
+    # Priority 2: Verified Creative Commons video (YouTube CC) and Wikimedia Commons photos matching the exact subject.
+    if len(clips) < 2:
+        try:
+            for clip in find_creative_commons(story["subject"])[:2]:
+                if take(clip, _download_youtube):
+                    break
+        except (requests.RequestException, PipelineError) as error:
+            print(f"  YouTube search failed ({error if isinstance(error, PipelineError) else type(error).__name__})")
+    if len(clips) < 2:
+        try:
+            for clip in find_wikimedia_images(story["subject"]):
+                if len(clips) >= 2:
+                    break
+                take(clip, lambda c, p, zin=(len(clips) % 2 == 0): _download_photo_clip(c, p, zoom_in=zin))
+        except (requests.RequestException, PipelineError) as error:
+            print(f"  Wikimedia search failed ({type(error).__name__})")
+
+    # Priority 3 (Last resort ONLY): Clean studio/channel branding when zero real verified media exists.
+    if not clips:
         clips.append({"path": brand_clip(), "credit": ""})
     return clips
 
 
 def download_backgrounds(stories: list[dict]) -> list[list[dict]]:
-    """For every story a list of {"path", "credit"}. Only verified story media or clean channel branding."""
+    """For every story a list of {"path", "credit"}. Real verified story media first; channel branding only as last resort."""
     folder = WORK_DIR / "video"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
