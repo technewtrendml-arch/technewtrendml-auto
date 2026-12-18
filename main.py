@@ -17,7 +17,7 @@ from fetch_news import (fetch_news, find_stream, live_events, radar_candidates, 
                         sync_history)
 from generate_script import (SCRIPT_KEYS, Writer, find_breaking, generate_script,
                              write_breaking)
-from render_reel import render_bulletin, render_reel, render_thumbnail, video_seconds
+from render_reel import render_bulletin, render_reel, render_thumbnail, verify_video, video_seconds
 from upload_reel import DAILY_REELS, connected, reels_today, upload_reel
 from upload_youtube import (DAILY_UPLOADS, chapters, saved_token, upload_bulletin, upload_short,
                             uploads_today)
@@ -121,6 +121,7 @@ def make_videos(script: dict, names: list[str]) -> None:
             path, starts = render_bulletin(script, parts[name], clips)
             print(f"  {render_thumbnail(script, clips)}")
             own["chapters"] = chapters(own["sections"], starts, video_seconds(parts[name], name))
+        verify_video(path, name, script)
         print(f"  {path} ({time.monotonic() - begin:.0f} seconds of work)")
     write_json(SCRIPT_FILE, script)
 
@@ -155,8 +156,10 @@ def main() -> int:
             sync_history()  # another run may have posted the same story meanwhile
     except PipelineError as error:
         print(f"ERROR: {error}", file=sys.stderr)
+        if not options.dry_run and telegram.connected():
+            telegram.send(telegram.failure_message(options.mode, str(error)))
         return 1
-    failed, posted, links = False, False, []
+    failed, posted, links, upload_errors = False, False, [], []
     for name in names:
         for platform, upload in UPLOADS[name].items():
             if platform not in platforms:
@@ -168,10 +171,19 @@ def main() -> int:
                 links += [link] if link else []
             except PipelineError as error:
                 print(f"ERROR ({name}, {platform}): {error}", file=sys.stderr)
+                upload_errors.append(f"{platform} ({name}): {error}")
                 failed = True
-    if watching and posted and not options.dry_run and telegram.connected():
-        story = script["stories"][0]
-        telegram.send(telegram.breaking_message(story, links, find_stream(story)))
+    if not options.dry_run and telegram.connected():
+        if watching and posted:
+            story = script["stories"][0]
+            telegram.send(telegram.breaking_message(story, links, find_stream(story)))
+        elif posted:
+            title = next((script[SCRIPT_KEYS[n]].get("title", "") for n in names if SCRIPT_KEYS[n] in script),
+                         script["stories"][0]["title"])
+            privacy = setting("YOUTUBE_PRIVACY", False) or "public"
+            telegram.send(telegram.published_message(options.mode, title, links, privacy))
+        if upload_errors:
+            telegram.send(telegram.failure_message(options.mode, "; ".join(upload_errors)))
     return int(failed)
 
 

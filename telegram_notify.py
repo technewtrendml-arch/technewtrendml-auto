@@ -61,6 +61,15 @@ def breaking_message(story: dict, links: list[str], stream: str) -> str:
             + _command(stream))
 
 
+def published_message(mode: str, title: str, links: list[str], privacy: str = "public") -> str:
+    where = "\n".join(links) or "അപ്‌ലോഡ് പൂർത്തിയായി"
+    return f"✅ @technewtrendml published ({mode}, {privacy})\n{title}\n{where}"
+
+
+def failure_message(mode: str, reason: str) -> str:
+    return f"❌ @technewtrendml failed ({mode})\n{str(reason)[:500]}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Telegram messages of the news factory")
     group = parser.add_mutually_exclusive_group(required=True)

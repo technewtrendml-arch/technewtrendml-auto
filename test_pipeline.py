@@ -1024,6 +1024,15 @@ class Telegram(unittest.TestCase):
             with mock.patch.object(requests, "get", return_value=SimpleNamespace(ok=True, text=text)):
                 self.assertEqual(fetch_news.find_stream({"url": "x"}), wanted)
 
+    def test_success_and_failure_messages(self):
+        ok = telegram.published_message("short", "BMW iX5 EV", ["https://youtu.be/x", "https://instagram.com/reel/y"], "public")
+        self.assertIn("https://youtu.be/x", ok)
+        self.assertIn("https://instagram.com/reel/y", ok)
+        self.assertIn("public", ok)
+        err = telegram.failure_message("bulletin", "quality gate failed")
+        self.assertIn("bulletin", err)
+        self.assertIn("quality gate failed", err)
+
 
 class YouTubeSignIn(unittest.TestCase):
     """The whole sign-in against a pretend Google."""
@@ -1193,6 +1202,40 @@ class Footage(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["url"], "https://upload.wikimedia.org/bmw-ix5.jpg")
         self.assertIn("Wikimedia Commons", found[0]["credit"])
+
+    def test_pre_publish_quality_gate(self):
+        script = {
+            "yt_script": {"title": "BMW iX5 EV", "credits": ["Photo: InsideEVs"],
+                          "sections": [{"tts_text": "പ്രധാന ടെക് വാർത്തകൾ"}]},
+            "ig_script": {"title": "BMW iX5 EV", "credits": ["Photo: InsideEVs"],
+                          "sections": [{"tts_text": "പ്രധാന ടെക് വാർത്തകൾ"}]},
+        }
+        good_bulletin = ("Duration: 00:05:02.10, start: 0.0\n"
+                         "Stream #0:0: Video: h264, yuv420p, 1920x1080, 30 fps\n"
+                         "Stream #0:1: Audio: aac, 44100 Hz, stereo\n")
+        good_reel = ("Duration: 00:00:49.50, start: 0.0\n"
+                     "Stream #0:0: Video: h264, yuv420p, 1080x1920, 30 fps\n"
+                     "Stream #0:1: Audio: aac, 44100 Hz, stereo\n")
+        with tempfile.TemporaryDirectory() as folder:
+            video = Path(folder, "v.mp4")
+            video.write_bytes(b"0" * 60_000)
+            for name, stderr, expected_size in (("bulletin", good_bulletin, (1920, 1080)),
+                                                ("reel", good_reel, (1080, 1920))):
+                with mock.patch.object(render.subprocess, "run", return_value=SimpleNamespace(stderr=stderr)), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    result = render.verify_video(video, name, script)
+                self.assertEqual(result["size"], expected_size)
+            # Reject wrong resolution, missing audio, bad duration, generic stock credit, and 12-hour phrasing.
+            for bad_name, bad_stderr, bad_script in (
+                    ("bulletin", good_reel, script),
+                    ("reel", "Duration: 00:00:49.00\nStream #0:0: Video: h264, 1080x1920\n", script),
+                    ("reel", good_reel.replace("00:00:49.50", "00:00:08.00"), script),
+                    ("bulletin", good_bulletin, {**script, "yt_script": {**script["yt_script"], "credits": ["Video: Pixabay"]}}),
+                    ("reel", good_reel, {**script, "ig_script": {**script["ig_script"], "sections": [{"tts_text": "12 മണിക്കൂറിനുള്ളിൽ വന്ന വാർത്ത"}]}})):
+                with self.subTest(bad_name=bad_name), \
+                        mock.patch.object(render.subprocess, "run", return_value=SimpleNamespace(stderr=bad_stderr)), \
+                        self.assertRaises(render.PipelineError):
+                    render.verify_video(video, bad_name, bad_script)
 
     def test_no_malayalam_subtitles_or_text_cards(self):
         with mock.patch.dict("os.environ", SHOW_SUBTITLES=""):

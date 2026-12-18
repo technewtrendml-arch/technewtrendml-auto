@@ -639,3 +639,37 @@ def video_seconds(parts: list[dict], name: str) -> float:
     music = INTRO_SECONDS if theme_file() else 0.0
     music += LOOP_SECONDS if name == "reel" else OUTRO_SECONDS if theme_file() else 0.3
     return sum(part["duration"] for part in parts) + gap * (len(parts) - 1) + music
+
+
+def verify_video(path: Path, name: str, script: dict, min_bytes: int = 50_000) -> dict:
+    """Pre-publish quality gate: verify streams, resolution, duration, and editorial rules before upload."""
+    if not path.exists() or path.stat().st_size < min_bytes:
+        raise PipelineError(f"Pre-publish quality gate failed: {path.name} is missing or too small")
+    probe = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", str(path)],
+                           capture_output=True, encoding="utf-8", errors="replace")
+    info = probe.stderr or ""
+    video = re.search(r"Stream #\d+:\d+[^\n]*Video:[^\n]*?\b(\d{3,4})x(\d{3,4})\b", info)
+    audio = re.search(r"Stream #\d+:\d+[^\n]*Audio:", info)
+    dur = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
+    if not video or not audio or not dur:
+        raise PipelineError(f"Pre-publish quality gate failed: {path.name} is missing valid audio/video streams")
+    size = (int(video.group(1)), int(video.group(2)))
+    expected = REEL if name == "reel" else WIDE
+    if size != expected:
+        raise PipelineError(f"Pre-publish quality gate failed: {path.name} is {size[0]}x{size[1]}, "
+                            f"expected {expected[0]}x{expected[1]}")
+    seconds = int(dur.group(1)) * 3600 + int(dur.group(2)) * 60 + float(dur.group(3))
+    low, high = (25, 90) if name == "reel" else (120, 420)
+    if not low <= seconds <= high:
+        raise PipelineError(f"Pre-publish quality gate failed: {path.name} is {seconds:.1f}s "
+                            f"(expected {low}-{high}s)")
+    key = "ig_script" if name == "reel" else "yt_script"
+    own = script.get(key) or {}
+    for credit in own.get("credits") or []:
+        if re.search(r"\b(?:pixabay|pexels)\b", credit, re.I):
+            raise PipelineError(f"Pre-publish quality gate failed: generic stock credit '{credit}' is not allowed")
+    spoken = " ".join([own.get("title", ""), *(s.get("tts_text", "") for s in own.get("sections", []))])
+    if re.search(r"12\s*HOUR\s*UPDATE|(?:12|പന്ത്രണ്ട്)\s*മണിക്കൂറ(?:ിനുള്ള|ിനക)", spoken, re.I):
+        raise PipelineError("Pre-publish quality gate failed: forbidden '12-hour' phrasing found in script")
+    print(f"  Quality gate passed: {path.name} ({size[0]}x{size[1]}, {seconds:.1f}s, audio OK)")
+    return {"size": size, "seconds": seconds}
