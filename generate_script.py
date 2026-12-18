@@ -800,12 +800,14 @@ class Writer:
             ) if provider[2]
         ]
 
-    def _ask_outside(self, contents: str, schema) -> str | None:
+    def _ask_outside(self, contents: str, schema, groq_only: bool = False) -> str | None:
         """Free external models (OpenRouter :free / Groq free tier). None means no usable answer."""
         prompt = (contents + "\n\nAnswer with one JSON object only, in this JSON schema:\n"
                   + json.dumps(schema.model_json_schema()))
         for provider in list(self.outside):
             url, model, key, extra = provider
+            if groq_only and url != GROQ_URL:
+                continue
             if url == OPENROUTER_URL and not model.endswith(":free"):
                 continue  # never call a paid OpenRouter model
             try:
@@ -835,15 +837,18 @@ class Writer:
             response_mime_type="application/json", response_schema=schema, temperature=0.9)
         problem = None
         # A busy model is often free a minute later, and the small ones invent things in a script.
-        patient = schema in (*PARTS, Changes)
+        patient = schema in PARTS
         rounds = max(rounds, PATIENCE + 1) if patient else rounds
         for round_number in range(rounds):
             wait_for_good = patient and round_number < PATIENCE and (
                 bool(self.outside) or any("lite" not in m for m in self.models))
             if schema in (Choice, Scores):
                 order = sorted(self.models, key=lambda m: "lite" not in m)
+            elif small:
+                # Targeted single-part repairs: Gemma first, then lite (conserving Flash daily quota), then Flash.
+                order = sorted(self.models, key=lambda m: (m != GEMMA, "lite" not in m))
             else:
-                order = sorted(self.models, key=lambda m: small and m != GEMMA)
+                order = list(self.models)
             for model in order:
                 if (careful or wait_for_good) and "lite" in model:
                     continue  # the small models overlook errors, tried on a real one
@@ -874,6 +879,10 @@ class Writer:
                 break
             if round_number < rounds - 1:
                 time.sleep(min(60, 20 * (round_number + 1)))
+        if careful and any(p[0] == GROQ_URL for p in self.outside):
+            answer = self._ask_outside(contents, schema, groq_only=True)
+            if answer:
+                return answer
         raise PipelineError("No Gemini model is free for the fact check, so nothing is made"
                             if careful else f"No Gemini model answered: {problem}")
 

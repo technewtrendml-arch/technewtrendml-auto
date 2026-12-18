@@ -440,6 +440,22 @@ class Script(unittest.TestCase):
             self.assertNotIn(generate_script.GEMMA, generate_script.Writer(live=True).models)
         self.assertEqual(asked[:2], [generate_script.DEFAULT_MODEL, generate_script.GEMMA])
         self.assertIn("lite", asked[2])
+        # When Gemma is busy during a small repair, Changes falls back to lite before spending Flash quota.
+        repair_asked = []
+
+        def busy_gemma(model, **_):
+            repair_asked.append(model)
+            if model == generate_script.GEMMA:
+                raise generate_script.errors.ServerError(503, {"error": {"message": "busy"}})
+            return SimpleNamespace(text="OK")
+
+        with mock.patch.object(generate_script.genai, "Client",
+                               return_value=SimpleNamespace(models=SimpleNamespace(generate_content=busy_gemma))), \
+                mock.patch.dict("os.environ", GEMINI_API_KEY="k", GEMINI_MODEL=""), \
+                contextlib.redirect_stdout(io.StringIO()):
+            generate_script.Writer().reply("x", generate_script.Changes, small=True)
+        self.assertEqual(repair_asked[0], generate_script.GEMMA)
+        self.assertIn("lite", repair_asked[1])
 
     def test_a_script_waits_for_a_good_model(self):
         asked = []
