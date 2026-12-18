@@ -853,7 +853,7 @@ class Writer:
                 if (careful or wait_for_good) and "lite" in model:
                     continue  # the small models overlook errors, tried on a real one
                 try:
-                    client = self.slow_client if model == GEMMA else self.client
+                    client = self.slow_client if model == GEMMA or schema in (*PARTS, Review) else self.client
                     reply = client.models.generate_content(
                         model=model, contents=contents, config=config)
                     print(f"  {schema.__name__}: {model}")
