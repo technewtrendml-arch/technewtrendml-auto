@@ -114,7 +114,7 @@ def build_details(script: dict, short: bool = False) -> dict:
         used += len(tag) + 3  # YouTube also counts commas and quotes
         if used <= MAX_TAG_CHARACTERS:
             tags.append(tag)
-    privacy = setting("YOUTUBE_PRIVACY", False) or "private"
+    privacy = setting("YOUTUBE_PRIVACY", False) or "public"
     if privacy not in ("private", "unlisted", "public"):
         raise PipelineError("YOUTUBE_PRIVACY must be private, unlisted or public")
     # YouTube only accepts a time for a private video, and makes it public itself at that moment.

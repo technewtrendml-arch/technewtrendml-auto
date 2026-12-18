@@ -522,7 +522,7 @@ def _check_opening(text: str, where: str) -> None:
 
 def bulletin_online(now: datetime | None = None) -> bool:
     """Was a daily bulletin published in the last 24 hours? A breaking video tells only one story."""
-    if setting("YOUTUBE_PRIVACY", False) != "public":
+    if (setting("YOUTUBE_PRIVACY", False) or "public") != "public":
         return False  # viewers would not find it
     since = (now or datetime.now(timezone.utc)) - timedelta(hours=24)
     stories = Counter(item["media_id"] for item in load_posted() if item.get("platform") == "youtube"

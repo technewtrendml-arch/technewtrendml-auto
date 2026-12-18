@@ -376,7 +376,8 @@ class Script(unittest.TestCase):
 
             writer.reply = reply
             data = [{"id": i, "title": f"Story {i}"} for i in range(count)]
-            with contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(generate_script, "bulletin_online", return_value=False), \
+                    contextlib.redirect_stdout(io.StringIO()):
                 script = generate_script._write_reel(writer, data, STORIES)
             return script["sections"][1]["story"], prompts
 
@@ -879,7 +880,7 @@ class YouTube(unittest.TestCase):
         self.assertEqual(yt.chapters(sections[:2], [1.5, 15], 60), [])  # YouTube needs three
 
     def test_details(self):
-        with mock.patch.dict("os.environ", YOUTUBE_PRIVACY=""):
+        with mock.patch.dict("os.environ", YOUTUBE_PRIVACY="", PUBLISH_TIME=""):
             details = yt.build_details(self.script)
             long = {**self.script, "yt_script": {**self.script["yt_script"],
                                                 "credits": ["ക്രെഡിറ്റ് " * 20 + str(i) for i in range(40)]}}
@@ -888,7 +889,7 @@ class YouTube(unittest.TestCase):
         for part in ("00:15 Tesla", "S0: u0", "Clip by A, CC BY", "#MalayalamTech #TechNewsMalayalam"):
             self.assertIn(part, text)
         self.assertLessEqual(size, 5000)
-        self.assertEqual(details["status"]["privacyStatus"], "private")
+        self.assertEqual(details["status"]["privacyStatus"], "public")
         self.assertTrue(details["status"]["containsSyntheticMedia"])
 
     def test_publishing_time(self):
@@ -908,7 +909,8 @@ class YouTube(unittest.TestCase):
     def test_only_public_videos_get_a_publishing_time(self):
         moment = "2026-12-17T07:00:00+05:30"
         for privacy, breaking, wanted in (("public", False, ("private", moment)), ("public", True, ("public", None)),
-                                          ("private", False, ("private", None)), ("", False, ("private", None))):
+                                          ("private", False, ("private", None)), ("", False, ("private", moment)),
+                                          ("unlisted", False, ("unlisted", None))):
             with self.subTest(privacy=privacy, breaking=breaking), \
                     mock.patch.object(yt, "publish_at", return_value=moment), \
                     mock.patch.dict("os.environ", YOUTUBE_PRIVACY=privacy):

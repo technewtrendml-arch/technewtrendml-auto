@@ -3,8 +3,8 @@ name: Auto reels
 # Two bulletins and four shorts a day, and a look at the headlines every half hour.
 # Scheduled uploads (LIVE_UPLOAD) and the half-hourly breaking radar (BREAKING_WATCH) are ON by default.
 # Set repository variable LIVE_UPLOAD=false or BREAKING_WATCH=false (under Settings > Variables) to pause.
-# The runs start early; YouTube defaults to private pending YouTube API Audit clearance.
-# Set repository variable YOUTUBE_PRIVACY=public after audit approval so YouTube publishes at the full hour.
+# The runs start early; YouTube defaults to public (API compliance audit approved) and publishes at the full hour.
+# Set repository variable YOUTUBE_PRIVACY=private (under Settings > Variables) if you ever want private uploads.
 # Instagram auto-post via Composio (or Meta API keys) is ON by default; set INSTAGRAM_AUTO_POST=false to pause.
 on:
   schedule: # UTC; India is 5:30 ahead (started 60-75 min early to absorb GitHub queue + render)
@@ -56,7 +56,7 @@ jobs:
       IG_USER_ID: ${{ secrets.IG_USER_ID || secrets.INSTAGRAM_ACCOUNT_ID }}
       IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN || secrets.INSTAGRAM_ACCESS_TOKEN }}
       YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
-      YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'private' }}
+      YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'public' }}
       SHOW_SUBTITLES: ${{ vars.SHOW_SUBTITLES || 'false' }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
