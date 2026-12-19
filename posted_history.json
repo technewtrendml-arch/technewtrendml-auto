@@ -250,5 +250,50 @@
     "platform": "youtube_short",
     "media_id": "6gCrJKnP8qE",
     "posted_at": "2026-12-19T05:13:05+00:00"
+  },
+  {
+    "url": "gsmarena.com/google_introduces_gemini_helium_a_faster_and_cheaper_model_for_heavy_workloads-news-75990.php",
+    "title": "Google introduces Gemini Helium, a faster and cheaper model for heavy workloads",
+    "normalized_title": "cheaper faster gemini google heavy helium introduces model workloads",
+    "source": "GSMArena",
+    "platform": "youtube",
+    "media_id": "JLajUJgSCBg",
+    "posted_at": "2026-12-19T12:31:29+00:00"
+  },
+  {
+    "url": "autocar.co.uk/car-review/dodge/charger-sixpack",
+    "title": "Dodge Charger Sixpack review: 550bhp muscle car lands in UK",
+    "normalized_title": "550bhp car charger dodge lands muscle review sixpack uk",
+    "source": "Autocar",
+    "platform": "youtube",
+    "media_id": "JLajUJgSCBg",
+    "posted_at": "2026-12-19T12:31:29+00:00"
+  },
+  {
+    "url": "engadget.com/2351351/us-soldier-polymarket-maduro-bet-convicted-wire-fraud",
+    "title": "US soldier who won $400,000 on Polymarket from Maduro bet convicted of wire fraud",
+    "normalized_title": "000 400 bet convicted fraud maduro polymarket soldier us who wire won",
+    "source": "Engadget",
+    "platform": "youtube",
+    "media_id": "JLajUJgSCBg",
+    "posted_at": "2026-12-19T12:31:29+00:00"
+  },
+  {
+    "url": "theregister.com/security/2026/12/19/never-before-seen-cyberweapon-used-in-us-water-system-attacks/5317848",
+    "title": "Never-before-seen cyberweapon used in US water system attacks",
+    "normalized_title": "attacks before cyberweapon never seen system us used water",
+    "source": "The Register",
+    "platform": "youtube",
+    "media_id": "JLajUJgSCBg",
+    "posted_at": "2026-12-19T12:31:29+00:00"
+  },
+  {
+    "url": "sciencealert.com/theres-one-simple-strategy-to-lower-alcohol-intake-scientists-say-and-it-works",
+    "title": "There's One Simple Strategy to Lower Alcohol Intake, Scientists Say, And It Works",
+    "normalized_title": "alcohol intake lower one s say scientists simple strategy there works",
+    "source": "ScienceAlert",
+    "platform": "youtube",
+    "media_id": "JLajUJgSCBg",
+    "posted_at": "2026-12-19T12:31:29+00:00"
   }
 ]
