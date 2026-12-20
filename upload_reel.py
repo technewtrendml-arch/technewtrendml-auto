@@ -328,10 +328,11 @@ def upload_reel(script: dict, dry_run: bool) -> str | None:
         return None
     used = [script["stories"][s["story"]] for s in script["ig_script"]["sections"]
             if s["story"] is not None]
-    if already_posted(used, "instagram"):
+    if not script.get("allow_repeat") and already_posted(used, "instagram"):
         raise PipelineError("These stories were already posted")
-    if reels_today() >= DAILY_REELS:
-        raise PipelineError(f"Instagram already got {DAILY_REELS} reel today, the limit of this project")
+    limit = 3 if script.get("allow_repeat") else DAILY_REELS
+    if reels_today() >= limit:
+        raise PipelineError(f"Instagram already got {limit} reel today, the limit of this project")
     account = connect()
     with account.container({
         "media_type": "REELS", "caption": caption, "share_to_feed": True,

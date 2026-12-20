@@ -37,6 +37,7 @@ from fetch_news import (GOOGLE_URL, HEADERS, MAX_TEXT, TRUSTED, plain_url, read_
                         sync_history)
 from generate_script import Name, Writer, _clean, _json_object, _section
 from render_reel import render_bulletin, render_reel, render_thumbnail, verify_video, video_seconds
+from upload_reel import connected as ig_connected, upload_reel
 from upload_youtube import (DAILY_UPLOADS, chapters, saved_token, upload_bulletin, upload_short,
                             uploads_today)
 
@@ -95,6 +96,10 @@ BILINGUAL_BASE_TAGS = [
     "Malayalam Tech News", "Tech News Malayalam", "സ്റ്റാർഷിപ്പ് ഫ്ലൈറ്റ് 16",
     "സ്പേസ് എക്സ് മലയാളം", "ടെക് വാർത്ത",
 ]
+BILINGUAL_IG_HASHTAGS = (
+    "#SpaceX #Starship #StarshipFlight16 #StarshipMalayalam #SpaceXMalayalam "
+    "#MalayalamTech #TechNewsMalayalam #സ്റ്റാർഷിപ്പ് #സ്പേസ്എക്സ് #ടെക്വാർത്ത"
+)
 
 SHORT_LENGTH = (760, 920)
 HIGHLIGHT_TARGET = (550, 625)  # ~9m10s to 10m25s target (~10 minutes)
@@ -586,6 +591,7 @@ Return JSON with:
                 "സ്പേസ് എക്സ് സ്റ്റാർഷിപ്പ് ഫ്ലൈറ്റ് 16 ഏറ്റവും പുതിയ അപ്ഡേറ്റ് മലയാളത്തിൽ.",
                 parsed.caption,
             )
+            hashtags = " ".join(dict.fromkeys([*(parsed.hashtags or "").split(), *BILINGUAL_IG_HASHTAGS.split()]))
             script = {
                 "breaking": True,
                 "allow_repeat": True,
@@ -594,7 +600,7 @@ Return JSON with:
                     "title": seo_title(parsed.title, "SpaceX Starship Flight 16 Update Malayalam | Breaking Highlights")[:85],
                     "headline": parsed.headline[:40],
                     "caption": caption,
-                    "hashtags": parsed.hashtags or "#SpaceX #Starship #StarshipFlight16 #MalayalamTech",
+                    "hashtags": hashtags,
                     "sections": sections,
                 },
             }
@@ -844,21 +850,52 @@ def run_update(slot: str, dry_run: bool) -> int:
     verify_video(path, "reel", script)
     write_json(SCRIPT_FILE, script)
 
-    yt_url = None
+    yt_url, ig_url = None, None
     if not dry_run:
         sync_history()
         if saved_token() and uploads_today() < DAILY_UPLOADS - 1:
             yt_url = upload_short(script, dry_run=False)
         elif saved_token():
             print(f"  Reserving YouTube quota ({uploads_today()}/{DAILY_UPLOADS}) for scheduled 10-min Highlights.")
+        if ig_connected():
+            try:
+                ig_url = upload_reel(script, dry_run=False)
+            except PipelineError as error:
+                print(f"  Instagram Reel cross-post skipped: {error}")
         if telegram.connected():
-            footer = f"\n\n▶️ YouTube Short: {yt_url}" if yt_url else "\n\n🎬 10-minute Highlights publishing on @technewtrendml!"
+            links = []
+            if yt_url:
+                links.append(f"▶️ YouTube Short: {yt_url}")
+            if ig_url:
+                links.append(f"📸 Instagram Reel: {ig_url}")
+            footer = "\n\n" + "\n".join(links) if links else "\n\n🎬 10-minute Highlights publishing on @technewtrendml!"
             telegram.send(tg_msg + footer)
-        _record_state(state, active_articles, new_milestones, slot, summary, yt_url or "")
+        _record_state(state, active_articles, new_milestones, slot, summary, yt_url or ig_url or "")
     else:
         upload_short(script, dry_run=True)
+        upload_reel(script, dry_run=True)
         print(f"DRY RUN Telegram message:\n{tg_msg}")
     return 0
+
+
+def _cross_post_instagram_reel(writer: Writer, articles: list[dict], milestones: list[str],
+                               state: dict, slot: str, clips: list[list[dict]], dry_run: bool) -> str | None:
+    """Render & cross-post a 9:16 vertical Starship Flight 16 Reel (1080x1920, no subtitles) to Instagram."""
+    if not dry_run and not ig_connected():
+        return None
+    try:
+        reel_script, _, _ = generate_update_script(writer, articles[:3], milestones, state, slot)
+        reel_parts = record_voice(reel_script, "reel", (45, 55))
+        reel_clips = [clips[0]] if clips else download_starship_media(1, clips_needed=4)
+        reel_script["ig_script"]["credits"] = list(dict.fromkeys(
+            c["credit"] for c in reel_clips[0] if c.get("credit")
+        ))
+        reel_path = render_reel(reel_script, reel_parts, reel_clips)
+        verify_video(reel_path, "reel", reel_script)
+        return upload_reel(reel_script, dry_run=dry_run)
+    except PipelineError as error:
+        print(f"  Instagram Reel cross-post skipped: {error}")
+        return None
 
 
 def run_highlight(slot: str, phase: str, dry_run: bool) -> int:
@@ -901,20 +938,23 @@ def run_highlight(slot: str, phase: str, dry_run: bool) -> int:
             yt_url = upload_bulletin(script, dry_run=False)
         else:
             raise PipelineError(f"YouTube quota exhausted ({uploads_today()}/{DAILY_UPLOADS}); highlight saved as artifact")
+        ig_url = _cross_post_instagram_reel(writer, combined, new_milestones, state, slot, clips, dry_run=False)
         if telegram.connected():
             label = "OPENING PHASE (Liftoff & Booster Catch)" if phase == "opening" else "ORBITAL PHASE"
             milestones = ", ".join(dict.fromkeys([*state.get("milestones", []), *new_milestones])) or "Full Flight 16 Coverage"
+            ig_line = f"\n📸 Instagram Reel: {ig_url}" if ig_url else ""
             telegram.send(
                 f"🎬 SPACEX STARSHIP FLIGHT 16 — 10-MIN {label} HIGHLIGHT LIVE!\n"
                 f"📌 {script['yt_script']['title']}\n"
                 f"🚀 Milestones: {milestones}\n"
-                f"▶️ Watch on YouTube: {yt_url}\n"
+                f"▶️ Watch on YouTube: {yt_url}{ig_line}\n"
                 f"📺 Channel: @technewtrendml"
             )
         state.setdefault("phases", {})[phase] = {
             "slot": slot,
             "published_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "youtube_url": yt_url or "",
+            "instagram_url": ig_url or "",
             "english_summary": summary,
         }
         _record_state(state, fresh or live_articles[:3], new_milestones, slot, summary, yt_url or "")

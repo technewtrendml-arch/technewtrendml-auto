@@ -1552,14 +1552,20 @@ class StarshipCoverage(unittest.TestCase):
                 mock.patch.object(starship, "saved_token", return_value={"ok": True}), \
                 mock.patch.object(starship, "uploads_today", return_value=starship.DAILY_UPLOADS - 1), \
                 mock.patch.object(starship, "upload_short") as yt_short, \
+                mock.patch.object(starship, "ig_connected", return_value=True), \
+                mock.patch.object(starship, "upload_reel", return_value="https://www.instagram.com/reel/STAR16/") as ig_post, \
                 mock.patch.object(starship.telegram, "connected", return_value=True), \
                 mock.patch.object(starship.telegram, "send") as tg_send, \
                 contextlib.redirect_stdout(io.StringIO()):
             rc = starship.run_update("1:00 AM Qatar", dry_run=False)
         self.assertEqual(rc, 0)
         yt_short.assert_not_called()
+        ig_post.assert_called_once()
         tg_send.assert_called_once()
-        self.assertIn("10-minute Highlight", tg_send.call_args.args[0])
+        self.assertIn("https://www.instagram.com/reel/STAR16/", tg_send.call_args.args[0])
+        # Bilingual English + Malayalam Instagram hashtags are configured.
+        self.assertIn("#SpaceX", starship.BILINGUAL_IG_HASHTAGS)
+        self.assertIn("#സ്റ്റാർഷിപ്പ്", starship.BILINGUAL_IG_HASHTAGS)
 
     def test_bilingual_seo_and_phase_config(self):
         # Title stays <100 chars and enforces exact searchable English keyword prefix.

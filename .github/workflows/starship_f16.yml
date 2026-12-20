@@ -54,6 +54,9 @@ jobs:
       GCP_TTS_SA_JSON: ${{ secrets.GCP_TTS_SA_JSON }}
       YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
       YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'public' }}
+      COMPOSIO_API_KEY: ${{ vars.INSTAGRAM_AUTO_POST != 'false' && secrets.COMPOSIO_API_KEY || '' }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID || secrets.INSTAGRAM_ACCOUNT_ID }}
+      IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN || secrets.INSTAGRAM_ACCESS_TOKEN }}
       SHOW_SUBTITLES: ${{ vars.SHOW_SUBTITLES || 'false' }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
