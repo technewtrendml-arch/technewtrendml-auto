@@ -9,7 +9,8 @@
     "space.com/space-exploration/launches-spacecraft/spacex-launching-starship-megarockets-flight-16-on-dec-20-watch-it-live",
     "news.google.com/rss/articles/CBMiuAFBVV95cUxQb3p1b3ZZb1hDWXRLODNTU2g5dlpPYmlJS09CcFowWEVYU20wb2JJU3BReWRjMmVGNGlIVmw1YTRPUWNFTnI0c0dNbGR1UmhSTkRJdUowYktzTXozV2pVNUszcnpOM2RCSUZLdTc2bGhXSmFOOEk5R09LWl9Da0p4NVR3X3ExeDVBM0pzS25KTFBjam5UVFVVSk9FLUZlWWcwOG9LMEp1SWtKU3ozaTJ2eG16OFVyLU84",
     "news.google.com/rss/articles/CBMif0FVX3lxTFBxTmdNeDIzYUhSRjVveHpkMEtrQXJzM2lKdXljek1pbHVSaW5OM0RjcVNiN1RNajBqM1I5UGd0MFFFOXQ5QzBMbGh4ZmtYZi1VOFI4clRKNTVjT3pSN051OG1wQ1FUVmJmQTB0c0dCNjFORWYtMlJkYTlJa1pReTTSAYQBQVVfeXFMUGRKVDNFUHI0cGtrSzd0b0FKWlRza2hxQ3dWRmhybFVpM3g0U0ctRTVkdWR1WnE0VUdIbGdublIyMEN6djhRYUxXdU5BWWh3U0RqOVJ6N2VBNFhRcU5PSExLSW5IUlRDNno4ZllmSFpZdmhIdzVvS0thRHNfSExwQjlUVUFp",
-    "nasaspaceflight.com/2026/12/starship-flight-16-catch-ship-booster"
+    "nasaspaceflight.com/2026/12/starship-flight-16-catch-ship-booster",
+    "news.google.com/rss/articles/CBMitAFBVV95cUxNYVdWY0U1enBFXzFiTUFWbDdmbFI0NmNPeHgyR3ZnTUxST3R4LUZnbmVfNVBJUDNFTmx1bWhTbmtUMFNJTGliX25ieUhDbk8zeXVkVVNGU3lyY3ctZVVBTU9tcHdJeTdsbDZxSWk4elB0UGV2Mlp2eU1GU0tBZVlpNXlQMUx0eGxJYjVQcFBLX3B0eG9EVnRuVUdyOHF5Zi1ITVpSeUszaUE2R2c4N0FXMDdNT0Y"
   ],
   "seen_headlines": [
     "Abort! SpaceX scrubs Starship Flight 16 launch due to pad fuel leak (video)",
@@ -20,7 +21,8 @@
     "Watch SpaceX launch its Starship Flight 16 megarocket on Dec. 21 after pad abort (livestream schedule)",
     "SpaceX postpones Starship test flight over launchpad issue",
     "SpaceX prepares to launch new test flight of Starship, largest rocket ever flown",
-    "Starship Flight 16 Scrubs First Attempt due to Ground Side Issue"
+    "Starship Flight 16 Scrubs First Attempt due to Ground Side Issue",
+    "SpaceX Delays Starship Flight Due to Weather, Launchpad Glitches"
   ],
   "milestones": [
     "Launch Window & Countdown",
@@ -48,6 +50,13 @@
       "timestamp": "2026-12-20T22:26:30+00:00",
       "milestones": [],
       "english_summary": "Following the scrub of the first attempt due to a ground-side propellant loading leak, SpaceX is targeting the next launch window for Starship Flight 16 on December 21. Teams are preparing for a 24-hour recycle to attempt the dual-recovery mission.",
+      "youtube_url": ""
+    },
+    {
+      "slot": "02:04 AM Qatar",
+      "timestamp": "2026-12-20T23:05:28+00:00",
+      "milestones": [],
+      "english_summary": "SpaceX Starship Flight 16 faces launch delays due to unfavorable weather and launchpad glitches at Starbase, Texas. Teams are working to prepare for the dual-recovery attempt in the next launch window.",
       "youtube_url": ""
     }
   ],
@@ -105,6 +114,12 @@
       "url": "https://www.nasaspaceflight.com/2026/12/starship-flight-16-catch-ship-booster/",
       "source": "NASASpaceflight",
       "text": "Following the historic catch of Ship 42 on Flight 15, SpaceX is preparing to launch Starship Flight 16 from Starbase no earlier than Sunday, Dec. 21, at 3:00 p.m. CST, targeting a double catch of Boosters 23 and 24 and Ship 43. With Booster 24 also undergoing early pad testing at Launch Complex 39A (LC-39A) in Florida, SpaceX is aiming to close out 2026 on a high note with its first recovery of both stages on the same mission. Flight 16 Attempt #1 SpaceX attempted to launch Starship Flight 16 on Dec. 20, knowing weather could be an issue. SpaceX’s first update said teams had a 45% go for weather, which means a 55% Probability of Violation (POV), and that teams had pushed the window back 10 minutes and 45 seconds, opening it at 3 pm CST. After a smooth initial countdown, work on clearing the range, and attempts to find an opening into the clouds, SpaceX entered a hold at T-00:20:54. This turned out to be an automatic abort, which triggered instant detanking of all four main propellant tanks. According to Dan Huot on the SpaceX stream, this was a ground-side abort triggered by a leak in the propellant-loading system. At the end of the SpaceX stream, teams will attempt a 24-hour recycle and try to launch tomorrow, Dec. 21. Standing down from today’s launch attempt due to a ground side issue — SpaceX (@SpaceX) December 20, 2026 Flight 15 Recap On Nov. 13, Flight 15 lifted off from Pad 2 at Starbase with Booster 22 and Ship 42, targeting the first catch of both stages. The ascent burn went cleanly with no engine outs on Booster 22, until a single outer-ring engine failed to relight for the boostback burn. Booster 22’s boostback burn ended early after the booster ran out of propellant in its main tank, preventing it from returning to the tower for a catch. Instead, Booster 22"
+    },
+    {
+      "title": "SpaceX Delays Starship Flight Due to Weather, Launchpad Glitches",
+      "url": "https://news.google.com/rss/articles/CBMitAFBVV95cUxNYVdWY0U1enBFXzFiTUFWbDdmbFI0NmNPeHgyR3ZnTUxST3R4LUZnbmVfNVBJUDNFTmx1bWhTbmtUMFNJTGliX25ieUhDbk8zeXVkVVNGU3lyY3ctZVVBTU9tcHdJeTdsbDZxSWk4elB0UGV2Mlp2eU1GU0tBZVlpNXlQMUx0eGxJYjVQcFBLX3B0eG9EVnRuVUdyOHF5Zi1ITVpSeUszaUE2R2c4N0FXMDdNT0Y?oc=5",
+      "source": "Bloomberg.com",
+      "text": "SpaceX Delays Starship Flight Due to Weather, Launchpad Glitches Bloomberg.com"
     }
   ],
   "phases": {}
