@@ -659,7 +659,12 @@ def verify_video(path: Path, name: str, script: dict, min_bytes: int = 50_000) -
         raise PipelineError(f"Pre-publish quality gate failed: {path.name} is {size[0]}x{size[1]}, "
                             f"expected {expected[0]}x{expected[1]}")
     seconds = int(dur.group(1)) * 3600 + int(dur.group(2)) * 60 + float(dur.group(3))
-    low, high = (25, 90) if name == "reel" else (120, 420)
+    if name == "reel":
+        low, high = (25, 90)
+    elif script.get("highlight"):
+        low, high = (420, 750)
+    else:
+        low, high = (120, 420)
     if not low <= seconds <= high:
         raise PipelineError(f"Pre-publish quality gate failed: {path.name} is {seconds:.1f}s "
                             f"(expected {low}-{high}s)")

@@ -1,11 +1,9 @@
 name: Live watchalong
 
 # 100% hands-free real-time AI Malayalam live commentary for launch events (no mic/OBS needed).
-# Auto-triggers 10 minutes before SpaceX Starship Flight 16 (Dec 20 20:50 UTC = 11:50 PM Qatar / Dec 21 2:20 AM IST)
-# if YOUTUBE_STREAM_KEY is set in GitHub Repository Secrets, or can be launched anytime via Run workflow.
+# Trigger via Run workflow once YouTube Live unlocks on @technewtrendml (Dec 21, 7:51 PM Qatar)
+# and YOUTUBE_STREAM_KEY is saved in GitHub Repository Secrets.
 on:
-  schedule:
-    - cron: "50 20 20 12 *" # Dec 20 20:50 UTC (11:50 PM Qatar / Dec 21 2:20 AM IST) — Starship Flight 16
   workflow_dispatch:
     inputs:
       url:
@@ -24,7 +22,7 @@ on:
       title:
         description: English lower-banner title
         type: string
-        default: "SPACEX STARSHIP FLIGHT 16"
+        default: "SPACEX STARSHIP FLIGHT 16 SHIP LANDING"
       every:
         description: Commentary interval in seconds (10-300)
         type: string

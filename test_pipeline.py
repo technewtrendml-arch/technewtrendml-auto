@@ -31,6 +31,7 @@ import main as pipeline
 import render_reel as render
 import screen_text
 import soundtrack
+import starship_coverage as starship
 import telegram_notify as telegram
 import upload_reel as up
 import upload_youtube as yt
@@ -1466,6 +1467,114 @@ class Lips(unittest.TestCase):
             pixel, out = self.make(space)
             self.assertIn("this computer", out)
             self.assertGreater(pixel[0], 180)
+
+
+class StarshipCoverage(unittest.TestCase):
+    def test_deduplication_and_milestones(self):
+        state = {"seen_urls": ["space.com/starship-16-preview"],
+                 "seen_headlines": ["SpaceX Starship Flight 16 launch window opens tonight"],
+                 "milestones": ["Launch Window & Countdown"], "updates": [], "articles": []}
+        articles = [
+            {"title": "SpaceX Starship Flight 16 launch window opens tonight",
+             "url": "https://www.space.com/starship-16-preview", "source": "Space.com", "text": "Launch window open."},
+            {"title": "SpaceX Starship Flight 16 blasts off and Mechazilla catches booster",
+             "url": "https://www.space.com/starship-16-liftoff", "source": "Space.com",
+             "text": "Liftoff confirmed at Starbase with hot-staging and booster catch on the Mechazilla chopsticks."},
+        ]
+        fresh, milestones = starship.filter_fresh_updates(articles, state)
+        self.assertEqual(len(fresh), 1)
+        self.assertIn("Liftoff", milestones)
+        self.assertIn("Stage Separation & Hot-Staging", milestones)
+        self.assertIn("Booster Catch / Landing", milestones)
+        self.assertNotIn("Launch Window & Countdown", milestones)
+
+    def test_public_domain_media_sources(self):
+        nasa_payload = {"collection": {"items": [{
+            "data": [{"title": "SpaceX Starship Launch", "nasa_id": "STAR-16"}],
+            "links": [{"href": "https://images-assets.nasa.gov/image/STAR-16/STAR-16~thumb.jpg", "render": "image"}],
+        }]}}
+        flickr_payload = {"items": [
+            {"title": "Falcon 9 Mission", "media": {"m": "https://live.staticflickr.com/1/a_m.jpg"}},
+            {"title": "Starship Test Flight Mission", "media": {"m": "https://live.staticflickr.com/1/b_m.jpg"}},
+        ]}
+        nasa_reply = SimpleNamespace(raise_for_status=lambda: None, json=lambda: nasa_payload)
+        flickr_reply = SimpleNamespace(raise_for_status=lambda: None, json=lambda: flickr_payload)
+        with mock.patch.object(starship.requests, "get", return_value=nasa_reply):
+            nasa = starship.find_nasa_images("SpaceX Starship")
+        self.assertEqual(len(nasa), 1)
+        self.assertTrue(nasa[0]["url"].endswith("~large.jpg"))
+        self.assertIn("Public Domain", nasa[0]["credit"])
+        with mock.patch.object(starship.requests, "get", return_value=flickr_reply):
+            flickr = starship.find_spacex_flickr_images()
+        self.assertEqual(len(flickr), 2)
+        self.assertTrue(flickr[0]["url"].endswith("b_b.jpg"))  # Starship prioritized first, upgraded to _b.jpg
+        self.assertIn("CC0 Public Domain", flickr[0]["credit"])
+
+    def test_highlight_quality_gate_and_quota_reservation(self):
+        script = {
+            "highlight": True,
+            "yt_script": {"title": "Starship Flight 16 Highlights",
+                          "credits": ["Photo: Starship – SpaceX (CC0 Public Domain)"],
+                          "sections": [{"tts_text": "സ്റ്റാർഷിപ്പ് ഫ്ലൈറ്റ് സിക്സ്റ്റീൻ വിശേഷങ്ങൾ"}]},
+        }
+        ten_min = ("Duration: 00:09:55.00, start: 0.0\n"
+                   "Stream #0:0: Video: h264, yuv420p, 1920x1080, 30 fps\n"
+                   "Stream #0:1: Audio: aac, 44100 Hz, stereo\n")
+        with tempfile.TemporaryDirectory() as folder:
+            video = Path(folder, "highlight.mp4")
+            video.write_bytes(b"0" * 60_000)
+            with mock.patch.object(render.subprocess, "run", return_value=SimpleNamespace(stderr=ten_min)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                checked = render.verify_video(video, "bulletin", script)
+            self.assertEqual(checked["size"], (1920, 1080))
+            self.assertAlmostEqual(checked["seconds"], 595.0)
+            # Without highlight=True, a 10-min video is rejected for normal 5-min bulletins.
+            with mock.patch.object(render.subprocess, "run", return_value=SimpleNamespace(stderr=ten_min)), \
+                    self.assertRaises(render.PipelineError):
+                render.verify_video(video, "bulletin", {**script, "highlight": False})
+
+        # When only 1 YouTube upload slot remains (5/6 used), 30-min update reserves slot 6/6 for the 10-min Highlight.
+        fake_script = {"breaking": True, "allow_repeat": True,
+                       "stories": [{"title": "Starship", "url": "https://space.com/1", "source": "Space.com", "category": "science", "subject": "SpaceX Starship"}],
+                       "ig_script": {"title": "Starship", "sections": [{"story": 0, "tts_text": "ടെസ്റ്റ്"}]}}
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(starship, "STATE_FILE", Path(folder, "state.json")), \
+                mock.patch.object(starship, "SCRIPT_FILE", Path(folder, "script.json")), \
+                mock.patch.object(starship, "fetch_starship_articles", return_value=[starship.baseline_context()]), \
+                mock.patch.object(starship, "setting", return_value="k"), \
+                mock.patch.object(starship, "Writer"), \
+                mock.patch.object(starship, "generate_update_script", return_value=(fake_script, "TG UPDATE", "Summary")), \
+                mock.patch.object(starship, "record_voice", return_value=[]), \
+                mock.patch.object(starship, "download_starship_media", return_value=[[{"path": Path("a.mp4"), "credit": "Photo: SpaceX (CC0 Public Domain)"}]]), \
+                mock.patch.object(starship, "render_reel", return_value=Path(folder, "reel.mp4")), \
+                mock.patch.object(starship, "verify_video"), \
+                mock.patch.object(starship, "sync_history"), \
+                mock.patch.object(starship, "saved_token", return_value={"ok": True}), \
+                mock.patch.object(starship, "uploads_today", return_value=starship.DAILY_UPLOADS - 1), \
+                mock.patch.object(starship, "upload_short") as yt_short, \
+                mock.patch.object(starship.telegram, "connected", return_value=True), \
+                mock.patch.object(starship.telegram, "send") as tg_send, \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = starship.run_update("1:00 AM Qatar", dry_run=False)
+        self.assertEqual(rc, 0)
+        yt_short.assert_not_called()
+        tg_send.assert_called_once()
+        self.assertIn("10-minute Highlight", tg_send.call_args.args[0])
+
+    def test_bilingual_seo_and_phase_config(self):
+        # Title stays <100 chars and enforces exact searchable English keyword prefix.
+        good = starship.seo_title("SpaceX Starship Flight 16 Update Malayalam | Liftoff & Booster Catch", "fallback")
+        self.assertTrue(good.startswith("SpaceX Starship Flight 16"))
+        self.assertLess(len(good), 100)
+        fallback = starship.seo_title("റാൻഡം മലയാളം തലക്കെട്ട്", starship.PHASE_CONFIG["opening"]["default_title"])
+        self.assertTrue(fallback.startswith("SpaceX Starship Flight 16"))
+        desc = starship.seo_description("SpaceX Starship Flight 16 Highlights", "മലയാളം റിപ്പോർട്ട്", "Details")
+        self.assertIn(starship.TELEGRAM_LINK, desc)
+        self.assertIn("SpaceX Starship Flight 16", desc)
+        self.assertIn("മലയാളം", desc)
+        self.assertEqual(set(starship.PHASE_CONFIG), {"opening", "orbital"})
+        self.assertEqual(len(starship.PHASE_CONFIG["opening"]["chapters"]), 8)
+        self.assertEqual(len(starship.PHASE_CONFIG["orbital"]["chapters"]), 8)
 
 
 if __name__ == "__main__":

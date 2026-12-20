@@ -264,7 +264,7 @@ def _upload(script: dict, dry_run: bool, short: bool) -> str | None:
               f"Title: {snippet['title']}\nPrivacy: {shown}\n"
               f"Tags: {', '.join(snippet['tags'])}\nDescription:\n{snippet['description']}")
         return None
-    if already_posted(stories, platform):
+    if not script.get("allow_repeat") and already_posted(stories, platform):
         raise PipelineError("These stories were already uploaded to YouTube")
     if uploads_today() >= DAILY_UPLOADS:
         raise PipelineError(f"YouTube already got {DAILY_UPLOADS} videos today, the free limit")

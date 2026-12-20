@@ -1,0 +1,157 @@
+name: SpaceX Starship Flight 16 Coverage
+
+# Quota-safe automated SpaceX Starship Flight 16 coverage for Dec 20-21, 2026:
+# - 12:00 AM Qatar (21:00 UTC Dec 20): Real-time Telegram launch-start alert (0 YouTube quota)
+# - 12:30 AM Qatar (21:30 UTC Dec 20): Video #1 — 10-min Opening Phase Highlight (YouTube public + Telegram)
+# - 1:00, 1:30, 2:00, 2:30 AM Qatar:   Deduplicated Telegram milestone alerts (0 YouTube quota)
+# - 3:00 AM Qatar (00:00 UTC Dec 21):  Video #2 — 10-min Orbital Phase Highlight (YouTube public + Telegram)
+# Uses ONLY official Public Domain / CC media (NASA, SpaceX CC0 Flickr, Wikimedia Commons)
+# with ml-IN-Chirp3-HD-Puck voice, clean subtitle-free studio frame, and bilingual SEO.
+on:
+  schedule:
+    - cron: "0 21 20 12 *"     # 12:00 AM Qatar / 2:30 AM IST — Telegram Launch Window Start Alert
+    - cron: "30 21 20 12 *"    # 12:30 AM Qatar / 3:00 AM IST — Video #1: 10-Min Opening Highlight
+    - cron: "0,30 22 20 12 *"  # 1:00 & 1:30 AM Qatar — Telegram Milestone Alerts
+    - cron: "0,30 23 20 12 *"  # 2:00 & 2:30 AM Qatar — Telegram Milestone Alerts
+    - cron: "0 0 21 12 *"      # 3:00 AM Qatar / 5:30 AM IST — Video #2: 10-Min Orbital Highlight
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Coverage mode
+        type: choice
+        options: [highlight, telegram_alert, update]
+        default: highlight
+      phase:
+        description: Highlight phase (used when mode=highlight)
+        type: choice
+        options: [opening, orbital]
+        default: opening
+      slot:
+        description: Time label shown in Telegram alert (e.g. 12:30 AM Qatar)
+        type: string
+        default: "Manual Run"
+      dry_run:
+        description: Render and verify only (no YouTube upload or Telegram message)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: starship-flight-16
+  cancel-in-progress: false
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      GCP_TTS_SA_JSON: ${{ secrets.GCP_TTS_SA_JSON }}
+      YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+      YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'public' }}
+      SHOW_SUBTITLES: ${{ vars.SHOW_SUBTITLES || 'false' }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      LIP_SYNC: ${{ vars.LIP_SYNC || 'auto' }}
+      SCHEDULE: ${{ github.event.schedule }}
+    steps:
+      - name: Guard one-time Dec 20-21, 2026 UTC launch window
+        id: guard
+        run: |
+          TODAY="$(date -u +%Y-%m-%d)"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$TODAY" != "2026-12-20" ] && [ "$TODAY" != "2026-12-21" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping one-time Starship Flight 16 trigger on $TODAY."
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.guard.outputs.run == 'true'
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-python@v5
+        if: steps.guard.outputs.run == 'true'
+        with:
+          python-version: "3.12"
+      - name: Keep pip packages
+        if: steps.guard.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: pip-${{ runner.os }}-
+      - name: Keep fonts
+        if: steps.guard.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: fonts
+          key: fonts-${{ hashFiles('captions.py') }}
+      - name: Install dependencies
+        if: steps.guard.outputs.run == 'true'
+        run: pip install -r requirements.txt
+      - name: Choose mode, phase and slot
+        if: steps.guard.outputs.run == 'true'
+        run: |
+          phase="${{ inputs.phase || 'opening' }}"
+          case "$SCHEDULE" in
+            "0 21 20 12 *")     mode=telegram_alert slot="12:00 AM Qatar" ;;
+            "30 21 20 12 *")    mode=highlight phase=opening slot="12:30 AM Qatar" ;;
+            "0,30 22 20 12 *")  mode=telegram_alert slot="$(TZ=Asia/Qatar date +'%I:%M %p Qatar')" ;;
+            "0,30 23 20 12 *")  mode=telegram_alert slot="$(TZ=Asia/Qatar date +'%I:%M %p Qatar')" ;;
+            "0 0 21 12 *")      mode=highlight phase=orbital slot="3:00 AM Qatar" ;;
+            *) mode="${{ inputs.mode || 'highlight' }}" slot="${{ inputs.slot || 'Manual Run' }}" ;;
+          esac
+          echo "MODE=$mode" >> "$GITHUB_ENV"
+          echo "PHASE=$phase" >> "$GITHUB_ENV"
+          echo "SLOT=$slot" >> "$GITHUB_ENV"
+      - name: Run Starship Flight 16 coverage
+        if: steps.guard.outputs.run == 'true'
+        run: |
+          args=(--mode "$MODE" --phase "$PHASE" --slot "$SLOT")
+          if [ "${{ inputs.dry_run }}" = "true" ] || [ "${{ vars.LIVE_UPLOAD }}" = "false" ]; then
+            args+=(--dry-run)
+          fi
+          python -u starship_coverage.py "${args[@]}"
+      - name: Sync launch state and posted history
+        if: always() && steps.guard.outputs.run == 'true' && inputs.dry_run != true && vars.LIVE_UPLOAD != 'false'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          [ -f posted_history.json ] && cp posted_history.json "$RUNNER_TEMP/mine_posted.json"
+          [ -f starship_f16_state.json ] && cp starship_f16_state.json "$RUNNER_TEMP/mine_state.json"
+          for attempt in 1 2 3 4 5; do
+            git fetch origin "$GITHUB_REF_NAME"
+            git reset --hard FETCH_HEAD
+            if [ -f "$RUNNER_TEMP/mine_posted.json" ]; then
+              cp "$RUNNER_TEMP/mine_posted.json" posted_history.json
+              python fetch_news.py --sync
+              git add posted_history.json
+            fi
+            if [ -f "$RUNNER_TEMP/mine_state.json" ]; then
+              cp "$RUNNER_TEMP/mine_state.json" starship_f16_state.json
+              git add starship_f16_state.json
+            fi
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m "Record Starship Flight 16 update [skip ci]"
+            if git push origin "HEAD:$GITHUB_REF_NAME"; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - name: Upload coverage artifacts
+        if: always() && steps.guard.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: starship-f16-${{ env.MODE }}-${{ env.PHASE }}
+          path: |
+            output/reel_ig.mp4
+            output/bulletin_yt.mp4
+            output/thumbnail_yt.jpg
+            output/latest_script.json
+            starship_f16_state.json
+          if-no-files-found: ignore
+          retention-days: 2
