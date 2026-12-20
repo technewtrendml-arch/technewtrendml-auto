@@ -1,9 +1,13 @@
 name: Live watchalong
 
 # 100% hands-free real-time AI Malayalam live commentary for launch events (no mic/OBS needed).
-# Trigger via Run workflow once YouTube Live unlocks on @technewtrendml (Dec 21, 7:51 PM Qatar)
-# and YOUTUBE_STREAM_KEY is saved in GitHub Repository Secrets.
+# - Scheduled once on Dec 21, 2026 at 16:55 UTC (7:55 PM Qatar / 10:25 PM IST) to send a
+#   Telegram reminder once YouTube's 24-hour Live Streaming unlock completes.
+# - Trigger via Run workflow once YOUTUBE_STREAM_KEY is saved in GitHub Repository Secrets
+#   ahead of the ~10:32 PM Qatar / 1:02 AM IST Starship Flight 16 Ship Landing live stream.
 on:
+  schedule:
+    - cron: "55 16 21 12 *" # Dec 21 16:55 UTC (7:55 PM Qatar / 10:25 PM IST) — Live unlock reminder
   workflow_dispatch:
     inputs:
       url:
@@ -37,11 +41,37 @@ on:
         default: false
 
 concurrency:
-  group: live-watchalong
+  group: live-watchalong-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
+  unlock_reminder:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Send YouTube Live Unlock Telegram Reminder (Dec 21, 2026 only)
+        run: |
+          if [ "$(date -u +%Y-%m-%d)" != "2026-12-21" ]; then
+            echo "Skipping one-time Dec 21, 2026 YouTube Live unlock reminder on $(date -u +%Y-%m-%d)."
+            exit 0
+          fi
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Telegram secrets are not configured."
+            exit 1
+          fi
+          MSG=$'🔓 YOUTUBE LIVE STREAMING UNLOCKED (@technewtrendml)!\n\nYouTube'\''s 24-hour Live Streaming activation wait (started Dec 20, 7:51 PM Qatar) is now COMPLETE.\n\nNext steps before the ~10:32 PM Qatar / 1:02 AM IST SpaceX Starship Flight 16 Ship Landing:\n1. Open YouTube Studio Live Control Room & copy your Stream Key:\n   https://studio.youtube.com/channel/UCvhfd3dX7q-kinUoBWs9Q8w/livestreaming\n2. Add YOUTUBE_STREAM_KEY in GitHub Repo Secrets:\n   https://github.com/technewtrendml-arch/technewtrendml-auto/settings/secrets/actions\n3. Run the Live watchalong workflow:\n   https://github.com/technewtrendml-arch/technewtrendml-auto/actions/workflows/live_watchalong.yml\n\n(Or reply in Antigravity after signing into YouTube Studio and I will copy YOUTUBE_STREAM_KEY into GitHub Secrets for you!)'
+          curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${MSG}" \
+            --data-urlencode "disable_web_page_preview=true" > /dev/null
+          echo "Telegram reminder sent successfully."
+
   live:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:
@@ -55,49 +85,34 @@ jobs:
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       SHOW_SUBTITLES: ${{ vars.SHOW_SUBTITLES || 'false' }}
     steps:
-      - name: Guard one-time scheduled launch date
-        id: guard
-        run: |
-          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(date -u +%Y-%m-%d)" != "2026-12-20" ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping one-time Dec 20, 2026 launch trigger on $(date -u +%Y-%m-%d)."
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@v4
-        if: steps.guard.outputs.run == 'true'
       - uses: actions/setup-python@v5
-        if: steps.guard.outputs.run == 'true'
         with:
           python-version: "3.12"
       - name: Keep pip packages
-        if: steps.guard.outputs.run == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
           key: pip-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
           restore-keys: pip-${{ runner.os }}-
       - name: Keep fonts
-        if: steps.guard.outputs.run == 'true'
         uses: actions/cache@v4
         with:
           path: fonts
           key: fonts-${{ hashFiles('captions.py') }}
       - name: Install dependencies
-        if: steps.guard.outputs.run == 'true'
         run: pip install -r requirements.txt
       - name: Run live commentary
-        if: steps.guard.outputs.run == 'true'
         run: |
           URL="${{ inputs.url || 'https://www.youtube.com/watch?v=Bl1tKGZzPvk' }}"
           TOPIC="${{ inputs.topic || 'SPACE' }}"
           SOURCE="${{ inputs.source || 'SpaceX' }}"
-          TITLE="${{ inputs.title || 'SPACEX STARSHIP FLIGHT 16' }}"
+          TITLE="${{ inputs.title || 'SPACEX STARSHIP FLIGHT 16 SHIP LANDING' }}"
           EVERY="${{ inputs.every || '20' }}"
           MINUTES="${{ inputs.minutes || '105' }}"
           TEST_MODE="${{ inputs.test || false }}"
           if [ "$TEST_MODE" != "true" ] && [ -z "$YOUTUBE_STREAM_KEY" ]; then
-            python -c "import telegram_notify as t; t.connected() and t.send('⚠️ Live Watchalong ready for SpaceX Starship Flight 16, but YOUTUBE_STREAM_KEY is not set in GitHub Secrets yet. Add YOUTUBE_STREAM_KEY and tap Run workflow on Live watchalong to go live.')"
+            python -c "import telegram_notify as t; t.connected() and t.send('⚠️ Live Watchalong ready for SpaceX Starship Flight 16 Ship Landing, but YOUTUBE_STREAM_KEY is not set in GitHub Secrets yet. Add YOUTUBE_STREAM_KEY and tap Run workflow on Live watchalong to go live.')"
             echo "YOUTUBE_STREAM_KEY secret is not configured; sent Telegram reminder."
             exit 0
           fi
