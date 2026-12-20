@@ -23,6 +23,7 @@ from pathlib import Path
 
 import imageio_ffmpeg
 import numpy as np
+import requests
 import yt_dlp
 from google.genai import types
 from google.genai._interactions_errors import APIConnectionError, APIStatusError
@@ -30,32 +31,44 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from pydantic import BaseModel
 
 import render_reel as studio
+import telegram_notify as telegram
 from captions import TextPainter, caption_layer, caption_times, split_captions
 from common import OUTPUT_DIR, ROOT, WORK_DIR, PipelineError, run_ffmpeg, setting
 from fetch_media import SAMPLE_RATE, _gemini_audio, _story_clips, cloud_voice, voice_routes
-from generate_script import Name, Writer, _clean, _numbers, _section, allowed_numbers
+from generate_script import (GROQ_MODEL, GROQ_URL, Name, Writer, _clean, _json_object, _numbers,
+                             _section, allowed_numbers)
 from screen_text import spoken_pieces, to_screen
 from spoken import amounts_in_words
 from lip_sync import (LEVELS, MOUTH_BOX, _face_mask, _on_face, mouth_openness, mouth_shapes)
 from soundtrack import BED_LEVEL, DUCKED_LEVEL, _decode, loop_music, theme_file, trim_theme
 
-# topic: (category of the channel, subject and searches for stock footage)
+# topic: (category of the channel, verified subject for real media)
 TOPICS = {
-    "AUTO": ("cars", "electric car", ["electric car", "car interior", "car factory", "driving road"]),
-    "MOBILE": ("mobile", "smartphone", ["smartphone", "phone camera", "phone screen", "typing phone"]),
-    "AI": ("tech", "artificial intelligence", ["robot", "data center", "computer code", "laptop"]),
-    "CYBER": ("cyber", "cyber security", ["computer code", "server room", "typing keyboard", "laptop"]),
-    "SPACE": ("science", "rocket launch", ["rocket launch", "satellite", "planet earth", "astronaut"]),
-    "GADGETS": ("mobile", "smart watch", ["smart watch", "headphones", "tablet", "laptop"]),
+    "AUTO": ("cars", "Tesla electric car", []),
+    "MOBILE": ("mobile", "iPhone smartphone", []),
+    "AI": ("tech", "Nvidia AI chip", []),
+    "CYBER": ("cyber", "cyber security", []),
+    "SPACE": ("science", "SpaceX Starship", []),
+    "GADGETS": ("mobile", "Apple Watch", []),
 }
+GROQ_WHISPER_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+GROQ_WHISPER_MODEL = "whisper-large-v3-turbo"
+MILESTONES = [
+    ("Liftoff", re.compile(r"\b(?:liftoff|lift[- ]?off|cleared the tower|takeoff)\b", re.I)),
+    ("Stage Separation", re.compile(r"\b(?:stage separation|hot[- ]?stag\w*)\b", re.I)),
+    ("Booster Catch", re.compile(r"\b(?:booster catch|mechazilla|chopsticks|booster (?:caught|landed|touchdown))\b", re.I)),
+    ("Ship Catch / Landing", re.compile(r"\b(?:ship (?:catch|caught|landed|splashdown|touchdown)|starship (?:caught|landed|splashdown))\b", re.I)),
+    ("Orbit / Payload Deploy", re.compile(r"\b(?:seco|orbital insertion|starlink deploy\w*|payload deploy\w*)\b", re.I)),
+]
 FPS = studio.FPS
 SIZE = (1280, 720)  # two thirds of the bulletin, so an ordinary computer keeps up
 PRESS_FOLDER = ROOT / "assets" / "live"
 TEST_FILE = OUTPUT_DIR / "live_test.mp4"
 YOUTUBE_ADDRESS = "rtmps://a.rtmps.youtube.com:443/live2/"
-LISTEN_SECONDS = 60  # every comment costs one free Gemini request
+LISTEN_SECONDS = 20  # short 10-30s real-time commentary chunks
+WAIT_POLL_SECONDS = 30  # poll interval while waiting for a scheduled stream to go live
 LISTEN_RATE = 16_000
-COMMENT_LENGTH = (120, 520)  # characters
+COMMENT_LENGTH = (100, 420)  # concise real-time spoken Malayalam bursts
 BOARD_ROWS = 6
 PICTURE_SECONDS = 8
 MAX_RESTARTS = 20
@@ -64,11 +77,11 @@ BOARD_WIDTH = 390
 STRIP_TOP = studio.STRIP_TOP * 2 // 3
 PANEL = (540, 720)
 MOUTH_SPOT = (MOUTH_BOX[0] // 2, (MOUTH_BOX[1] - studio.PANEL_TOP) // 2)
-OPENING = ("നമസ്കാരം! ടെക് ന്യൂസ് ട്രെൻഡ് മലയാളം ലൈവിലേക്ക് സ്വാഗതം... ലോഞ്ചിലെ പ്രധാന വിവരങ്ങൾ "
-           "നമുക്ക് ഒരുമിച്ച്, മലയാളത്തിൽ കേൾക്കാം! നിങ്ങളുടെ അഭിപ്രായം കമന്റിൽ എഴുതൂ.")
-CLOSING = ("അപ്പോൾ പ്രധാന വിവരങ്ങൾ ഇത്രയുമാണ്! ഇതിൽ നിങ്ങൾക്ക് ഏറ്റവും ഇഷ്ടപ്പെട്ടത് എന്താണ്? "
-           "കമന്റ് ചെയ്യൂ... കൂടുതൽ ടെക് വാർത്തകൾക്ക് ചാനൽ സബ്സ്ക്രൈബ് ചെയ്യാൻ മറക്കല്ലേ. നന്ദി!")
-IDLE_TEXT = "തത്സമയ വിവരണം തുടരുന്നു"
+OPENING = ("നമസ്കാരം! ടെക് ന്യൂ ട്രെൻഡ് മലയാളം ലൈവിലേക്ക് സ്വാഗതം... ലോഞ്ചിലെ ഓരോ നിമിഷവും "
+           "തത്സമയം മലയാളത്തിൽ നമുക്ക് ഒരുമിച്ച് കാണാം! നിങ്ങളുടെ അഭിപ്രായം കമന്റിൽ എഴുതൂ.")
+CLOSING = ("അപ്പോൾ ഇന്നത്തെ ലൈവ് കവറേജ് ഇവിടെ പൂർത്തിയാവുകയാണ്! ഇതിൽ നിങ്ങൾക്ക് ഏറ്റവും "
+           "ആവേശകരമായി തോന്നിയ നിമിഷം ഏതാണ്? കമന്റ് ചെയ്യൂ... ചാനൽ സബ്സ്ക്രൈബ് ചെയ്യാൻ മറക്കല്ലേ. നന്ദി!")
+IDLE_TEXT = ""
 
 PROMPT = """You are the witty, energetic and exact anchor of a Malayalam tech channel who follows a
 live event together with the viewers. You hear the last {seconds} seconds of it, in any language.
@@ -81,20 +94,21 @@ Answer as JSON:
 - heard: in English, your own short notes of the facts that are clearly said. Write every number
   as digits with its unit. Leave out what you did not hear clearly.
 - quiet: true when there is only music, applause, waiting or small talk, or nothing new.
-- comment: what the anchor says now, {low} to {high} characters of lively spoken Malayalam. Your
-  OWN words: tell and explain what matters to people in Kerala and the Gulf, never a sentence by
-  sentence translation. Only Malayalam letters, also for names. Numbers of models, chips and
-  versions as they sound in ENGLISH, never as Malayalam counting words: iPhone 17 Pro = ഐഫോൺ
-  സെവൻറ്റീൻ പ്രോ, S26 Ultra = എസ് ട്വന്റി സിക്സ് അൾട്രാ, Snapdragon 8 Elite = സ്നാപ്ഡ്രാഗൺ എയ്റ്റ് എലൈറ്റ്,
-  9X = നയൻ എക്സ്, L4 = ലെവൽ ഫോർ, 5G = ഫൈവ് ജി. Technical data, amounts and prices as digits
-  (120 ഹെർട്സ്, 50 മെഗാപിക്സൽ; the program turns technical data into English words for the voice),
-  but only numbers from heard, and units in Malayalam letters too (ഗ്രാം, ഇഞ്ച്).
-  Use pauses (..., ! ,). No guesses. Empty when quiet.
-- names: for the captions on the screen. Every brand, model and abbreviation of the comment: screen =
-  its exact English spelling (iPhone 17 Pro), written the same way in heard; spoken = exactly as in
-  the comment, without an ending (ഐഫോൺ സെവൻറ്റീൻ പ്രോ).
-- facts: 0 to 4 new facts for the board, only from heard. label: at most 18 characters Malayalam.
-  value: at most 24 characters, names and units may be English. A changed fact keeps its label.
+- comment: what the anchor says now, {low} to {high} characters of lively, natural spoken Malayalam.
+  Your OWN words: explain what is happening right now for viewers in Kerala and the Gulf, never a dry
+  word-for-word translation. Only Malayalam letters, also for names. Never say "12 മണിക്കൂർ" or
+  "12-hour". Numbers of models, versions, chips and spacecraft as they sound in ENGLISH, never as
+  Malayalam counting words: V3 = വി ത്രീ, Ship = ഷിപ്പ്, Starship = സ്റ്റാർഷിപ്പ്, Starlink = സ്റ്റാർലിങ്ക്,
+  Super Heavy = സൂപ്പർ ഹെവി, Raptor = റാപ്റ്റർ, Flight 16 = ഫ്ലൈറ്റ് സിക്സ്റ്റീൻ, OLED = ഓഎൽഇഡി,
+  iPhone 17 Pro = ഐഫോൺ സെവൻറ്റീൻ പ്രോ, S26 Ultra = എസ് ട്വന്റി സിക്സ് അൾട്രാ, 5G = ഫൈവ് ജി.
+  Technical data, amounts and prices as digits (120 ഹെർട്സ്, 50 മെഗാപിക്സൽ; the program turns
+  technical data into English words for the voice), only numbers from heard, and units in Malayalam
+  letters too (ഗ്രാം, ഇഞ്ച്, കിലോമീറ്റർ). Use pauses (..., ! ,). No guesses. Empty when quiet.
+- names: for captions if enabled. Every brand, model and abbreviation of the comment: screen =
+  its exact English spelling (Starship, V3, Starlink), written the same way in heard; spoken = exactly
+  as in the comment, without an ending (സ്റ്റാർഷിപ്പ്).
+- facts: 0 to 4 new facts in English, only from heard. label: at most 18 characters English.
+  value: at most 24 characters English. A changed fact keeps its label.
 """
 
 
@@ -116,9 +130,9 @@ class Comment(BaseModel):
 class Listener(threading.Thread):
     """Reads the sound of the event and keeps the newest pieces for the writer."""
 
-    def __init__(self, url: str, seconds: int):
+    def __init__(self, url: str, seconds: int, wait_live: bool = True):
         super().__init__(daemon=True)
-        self.url, self.seconds = url, seconds
+        self.url, self.seconds, self.wait_live = url, seconds, wait_live
         self.local = not re.match(r"https?://", url)
         if self.local and not Path(url).is_file():
             raise PipelineError("--url must be a web address or an existing sound or video file")
@@ -131,13 +145,21 @@ class Listener(threading.Thread):
     def _find(self) -> dict:
         options = {"quiet": True, "no_warnings": True, "noplaylist": True,
                    "format": "bestaudio/worst"}
-        try:
-            with yt_dlp.YoutubeDL(options) as finder:
-                info = finder.extract_info(self.url, download=False)
-        except yt_dlp.utils.DownloadError as error:
-            raise PipelineError(f"The event cannot be opened: {error}") from error
-        self.name_shown = info.get("channel") or info.get("uploader") or info.get("extractor_key", "")
-        return info
+        while not self.stopping:
+            try:
+                with yt_dlp.YoutubeDL(options) as finder:
+                    info = finder.extract_info(self.url, download=False)
+                self.name_shown = info.get("channel") or info.get("uploader") or info.get("extractor_key", "")
+                return info
+            except yt_dlp.utils.DownloadError as error:
+                message = str(error)
+                upcoming = bool(re.search(r"will begin in|premieres in|live event will begin", message, re.I))
+                if upcoming and self.wait_live and not self.stopping:
+                    print(f"  Stream not live yet ({message.splitlines()[0][:100]}); retrying in {WAIT_POLL_SECONDS}s")
+                    time.sleep(WAIT_POLL_SECONDS)
+                    continue
+                raise PipelineError(f"The event cannot be opened: {error}") from error
+        raise PipelineError("Stopped while waiting for the live stream")
 
     def _open(self) -> subprocess.Popen:
         if self.local:
@@ -257,44 +279,75 @@ class Voice:
         raise PipelineError("no voice is available now")
 
 
-class Producer(threading.Thread):
-    """Turns what was heard into finished parts: voice, mouth, captions and the facts board."""
+def detect_milestones(heard: str, seen: set[str]) -> list[str]:
+    """Return newly detected launch milestones from English notes, each at most once per broadcast."""
+    found = []
+    for name, pattern in MILESTONES:
+        if name not in seen and pattern.search(heard or ""):
+            seen.add(name)
+            found.append(name)
+    return found
 
-    def __init__(self, listener: Listener, topic: str, source: str):
+
+def groq_comment(wav_bytes: bytes, prompt: str) -> str | None:
+    """Fallback live translation via Groq free Whisper + Llama 3.3 70B when Gemini is busy/over quota."""
+    key = setting("GROQ_API_KEY", False)
+    if not key:
+        return None
+    headers = {"Authorization": f"Bearer {key}"}
+    try:
+        stt = requests.post(
+            GROQ_WHISPER_URL, headers=headers, timeout=30,
+            data={"model": GROQ_WHISPER_MODEL, "response_format": "json"},
+            files={"file": ("chunk.wav", wav_bytes, "audio/wav")},
+        )
+        if stt.status_code != 200:
+            return None
+        transcript = (stt.json().get("text") or "").strip()
+        if not transcript:
+            return Comment(heard="", quiet=True, comment="", names=[], facts=[]).model_dump_json()
+        full = (f"{prompt}\n\nLIVE AUDIO TRANSCRIPT:\n{transcript}\n\n"
+                f"Answer with one JSON object only in this schema:\n"
+                f"{Comment.model_json_schema()}")
+        llm = requests.post(
+            GROQ_URL, headers=headers, timeout=45,
+            json={"model": GROQ_MODEL, "messages": [{"role": "user", "content": full}],
+                  "response_format": {"type": "json_object"}},
+        )
+        if llm.status_code != 200:
+            return None
+        print(f"  Comment: {GROQ_MODEL} (via {GROQ_WHISPER_MODEL})")
+        return _json_object(llm.json()["choices"][0]["message"]["content"])
+    except (requests.RequestException, KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
+class Producer(threading.Thread):
+    """Turns what was heard into finished parts: voice, mouth, clean studio strip, and Telegram milestone alerts."""
+
+    def __init__(self, listener: Listener, topic: str, source: str, title: str = "", notify: bool = False):
         super().__init__(daemon=True)
-        self.listener, self.topic, self.source = listener, topic, source
+        self.listener, self.topic, self.source, self.notify = listener, topic, source, notify
         self.writer, self.voice, self.painter = Writer(live=True), Voice(), TextPainter()
-        self.headline = "ലൈവ് ലോഞ്ച് വിവരണം"
-        self.told, self.facts = [], {}
+        self.headline = studio.english_only(title, f"LIVE {topic} COVERAGE") or f"LIVE {topic} COVERAGE"
+        self.told, self.facts, self.milestones = [], {}, set()
         self.parts, self.finished = queue.Queue(maxsize=3), False
         self.idle_strip = self.strip(IDLE_TEXT)
 
     def strip(self, text: str) -> np.ndarray:
+        """Clean studio lower banner: no Malayalam subtitles/cards (English-only if SHOW_SUBTITLES=true)."""
         strip = studio._wide_strip(self.painter, self.headline, self.source, "LIVE", (150, 10, 26))
-        layer = caption_layer(self.painter, text, studio.WHITE, studio.WIDE_TEXT, strip.size)
-        whole = Image.alpha_composite(strip.convert("RGBA"), layer).convert("RGB")
+        caption = studio.subtitle_text(text)
+        if caption:
+            layer = caption_layer(self.painter, caption, studio.WHITE, studio.WIDE_TEXT, strip.size)
+            whole = Image.alpha_composite(strip.convert("RGBA"), layer).convert("RGB")
+        else:
+            whole = strip
         return np.array(whole.resize((SIZE[0], SIZE[1] - STRIP_TOP), Image.Resampling.LANCZOS))
 
     def board(self):
-        """The key facts on a dark glass plate, ready to blend over the left of the screen."""
-        if not self.facts:
-            return None
-        height = MEDIA[3] - MEDIA[1]
-        plate = Image.new("RGB", (BOARD_WIDTH, height), (5, 16, 40))
-        draw = ImageDraw.Draw(plate)
-        draw.rectangle((0, 0, BOARD_WIDTH, 46), fill=studio.RED)
-        studio._write(plate, self.painter, "പ്രധാന വിവരങ്ങൾ", 26, (BOARD_WIDTH / 2, 23), studio.WHITE)
-        step = (height - 54) / BOARD_ROWS
-        for row, (label, value) in enumerate(list(self.facts.items())[-BOARD_ROWS:]):
-            middle = 52 + step * (row + 0.5)
-            for text, color, big, y in ((label, studio.CYAN, 19, middle - 13),
-                                        (value, studio.WHITE, 25, middle + 13)):
-                size = min(big, int(big * (BOARD_WIDTH - 36) / max(1, self.painter.width(text, big))))
-                studio._write(plate, self.painter, text, size,
-                              (18 + self.painter.width(text, size) / 2, y), color)
-            draw.line((14, middle + step / 2, BOARD_WIDTH - 14, middle + step / 2), fill=(30, 62, 108))
-        plate.putalpha(228)
-        return studio._blend_ready(plate)
+        """Clean frame rule: never render floating Malayalam text cards over the live studio."""
+        return None
 
     def make_part(self, text: str, display_text: str = "") -> dict:
         voice = self.voice.speak(text)
@@ -306,18 +359,33 @@ class Producer(threading.Thread):
                     captions, voice, spoken_pieces(captions, text))],
                 "strips": [self.strip(caption) for caption in captions]}
 
+    def _notify_milestones(self, heard: str) -> None:
+        for milestone in detect_milestones(heard, self.milestones):
+            note = f"🚀 LIVE MILESTONE — {milestone}\n{self.headline}\n{heard[:300]}"
+            print(f"  MILESTONE: {milestone}")
+            if self.notify and telegram.connected():
+                telegram.send(note)
+
     def comment_on(self, data: bytes) -> dict:
+        wav = _as_wav(data)
         prompt = PROMPT.format(seconds=len(data) // (LISTEN_RATE * 2), topic=self.topic,
                                source=self.source, told=" | ".join(self.told[-5:]) or "nothing yet",
                                board="; ".join(f"{k}: {v}" for k, v in self.facts.items()) or "empty",
                                low=COMMENT_LENGTH[0], high=COMMENT_LENGTH[1])
         again = ""
         for _ in range(4):
-            reply = self.writer.reply(
-                [types.Part.from_bytes(data=_as_wav(data), mime_type="audio/wav"), prompt + again],
-                Comment, rounds=1)
             try:
-                comment, facts = check_comment(Comment.model_validate_json(reply))
+                reply = self.writer.reply(
+                    [types.Part.from_bytes(data=wav, mime_type="audio/wav"), prompt + again],
+                    Comment, rounds=1)
+            except PipelineError:
+                reply = groq_comment(wav, prompt + again)
+                if not reply:
+                    raise
+            try:
+                parsed = Comment.model_validate_json(_json_object(reply))
+                self._notify_milestones(parsed.heard)
+                comment, facts = check_comment(parsed)
             except ValueError as error:
                 again = f"\nYour last answer was refused: {str(error)[:300]}. Correct it."
                 continue
@@ -365,14 +433,13 @@ def press_pictures() -> list[Path]:
 
 
 def _fit_picture(path: Path) -> np.ndarray:
-    """A whole picture in the part of the screen that the facts board leaves free."""
+    """A whole picture cleanly centered in the studio media screen."""
     size = (MEDIA[2] - MEDIA[0], MEDIA[3] - MEDIA[1])
     picture = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
     back = ImageOps.fit(picture, size).filter(ImageFilter.GaussianBlur(24))
     back = Image.blend(back, Image.new("RGB", size, (5, 14, 34)), 0.45)
-    front = ImageOps.contain(picture, (size[0] - BOARD_WIDTH - 16, size[1] - 16), Image.Resampling.LANCZOS)
-    back.paste(front, (BOARD_WIDTH + (size[0] - BOARD_WIDTH - front.width) // 2,
-                       (size[1] - front.height) // 2))
+    front = ImageOps.contain(picture, (size[0] - 16, size[1] - 16), Image.Resampling.LANCZOS)
+    back.paste(front, ((size[0] - front.width) // 2, (size[1] - front.height) // 2))
     return np.array(back)
 
 
@@ -398,11 +465,12 @@ def screen_pictures(video: Path, total: int):
                 yield still
 
 
-def prepare_footage(topic: str) -> tuple[Path, int]:
-    category, subject, broll = TOPICS[topic]
+def prepare_footage(topic: str, subject: str = "") -> tuple[Path, int]:
+    category, default_subject, broll = TOPICS[topic]
     folder = WORK_DIR / "live_video"
     folder.mkdir(parents=True, exist_ok=True)
-    clips = _story_clips({"category": category, "subject": subject, "broll": broll}, 0, folder, set())
+    clips = _story_clips({"category": category, "subject": subject or default_subject, "broll": broll},
+                         0, folder, set())
     credits = [clip["credit"] for clip in clips if clip.get("credit")]
     if credits:
         print("  Add these credits to the description of the live video:")
@@ -578,9 +646,12 @@ def main() -> int:
     parser.add_argument("--url", required=True, help="live stream, or a local sound file for a test")
     parser.add_argument("--rtmp", default="", help="YouTube stream key (or YOUTUBE_STREAM_KEY in .env)")
     parser.add_argument("--topic", type=str.upper, choices=list(TOPICS), default="MOBILE")
-    parser.add_argument("--source", default="", help="name shown as the source, for example Samsung")
-    parser.add_argument("--every", type=int, default=LISTEN_SECONDS, help="seconds between comments")
+    parser.add_argument("--source", default="", help="name shown as the source, for example SpaceX")
+    parser.add_argument("--title", default="", help="short English live banner title, e.g. SPACEX STARSHIP FLIGHT 16")
+    parser.add_argument("--subject", default="", help="verified media subject, e.g. SpaceX Starship")
+    parser.add_argument("--every", type=int, default=LISTEN_SECONDS, help="seconds between comments (10-300)")
     parser.add_argument("--minutes", type=float, default=0, help="stop after this time")
+    parser.add_argument("--no-wait", action="store_true", help="fail immediately if a scheduled stream is not live yet")
     parser.add_argument("--test", action="store_true", help="write a file, do not go on air")
     options = parser.parse_args()
     listener = None
@@ -593,13 +664,15 @@ def main() -> int:
         OUTPUT_DIR.mkdir(exist_ok=True)
         WORK_DIR.mkdir(exist_ok=True)
         print("1/3 Opening the event")
-        listener = Listener(options.url, min(300, max(20, options.every)))
+        listener = Listener(options.url, min(300, max(10, options.every)), wait_live=not options.no_wait)
         source = (options.source or listener.name_shown)[:40]
         print("2/3 Preparing the studio")
-        video, total = prepare_footage(options.topic)
-        producer = Producer(listener, options.topic, source)
+        video, total = prepare_footage(options.topic, options.subject)
+        producer = Producer(listener, options.topic, source, title=options.title, notify=not options.test)
         stage, sender = Stage(producer, options.topic, video, total), Sender(target)
         print(f"3/3 {'Recording a test' if options.test else 'ON AIR'}, Ctrl+C ends it")
+        if not options.test and telegram.connected():
+            telegram.send(f"🔴 LIVE STARTED: {producer.headline}\nSource: {source}\nStream: {options.url}")
         listener.start()
         producer.start()
         try:
@@ -609,10 +682,15 @@ def main() -> int:
         finally:
             if sender.encoder:
                 sender.stop()
+        if not options.test and telegram.connected():
+            done = ", ".join(sorted(producer.milestones)) or "none detected"
+            telegram.send(f"✅ LIVE ENDED: {producer.headline}\nMilestones: {done}")
         if options.test:
             print(f"Test: {TEST_FILE}")
     except PipelineError as error:
         print(f"ERROR: {error}", file=sys.stderr)
+        if not options.test and telegram.connected():
+            telegram.send(telegram.failure_message("live_watchalong", str(error)))
         return 1
     finally:
         if listener:

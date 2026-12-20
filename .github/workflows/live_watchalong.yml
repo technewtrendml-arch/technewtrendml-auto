@@ -1,0 +1,116 @@
+name: Live watchalong
+
+# 100% hands-free real-time AI Malayalam live commentary for launch events (no mic/OBS needed).
+# Auto-triggers 10 minutes before SpaceX Starship Flight 16 (Dec 20 20:50 UTC = 11:50 PM Qatar / Dec 21 2:20 AM IST)
+# if YOUTUBE_STREAM_KEY is set in GitHub Repository Secrets, or can be launched anytime via Run workflow.
+on:
+  schedule:
+    - cron: "50 20 20 12 *" # Dec 20 20:50 UTC (11:50 PM Qatar / Dec 21 2:20 AM IST) — Starship Flight 16
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Source livestream URL
+        type: string
+        default: "https://www.youtube.com/watch?v=Bl1tKGZzPvk"
+      topic:
+        description: Broadcast topic
+        type: choice
+        options: [SPACE, MOBILE, AI, AUTO, CYBER, GADGETS]
+        default: SPACE
+      source:
+        description: Source label
+        type: string
+        default: "SpaceX"
+      title:
+        description: English lower-banner title
+        type: string
+        default: "SPACEX STARSHIP FLIGHT 16"
+      every:
+        description: Commentary interval in seconds (10-300)
+        type: string
+        default: "20"
+      minutes:
+        description: Maximum broadcast length in minutes
+        type: string
+        default: "105"
+      test:
+        description: Dry-run test only (record MP4 artifact instead of streaming live)
+        type: boolean
+        default: false
+
+concurrency:
+  group: live-watchalong
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      GCP_TTS_SA_JSON: ${{ secrets.GCP_TTS_SA_JSON }}
+      YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+      YOUTUBE_STREAM_KEY: ${{ secrets.YOUTUBE_STREAM_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      SHOW_SUBTITLES: ${{ vars.SHOW_SUBTITLES || 'false' }}
+    steps:
+      - name: Guard one-time scheduled launch date
+        id: guard
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$(date -u +%Y-%m-%d)" != "2026-12-20" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping one-time Dec 20, 2026 launch trigger on $(date -u +%Y-%m-%d)."
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.guard.outputs.run == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.guard.outputs.run == 'true'
+        with:
+          python-version: "3.12"
+      - name: Keep pip packages
+        if: steps.guard.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: pip-${{ runner.os }}-
+      - name: Keep fonts
+        if: steps.guard.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: fonts
+          key: fonts-${{ hashFiles('captions.py') }}
+      - name: Install dependencies
+        if: steps.guard.outputs.run == 'true'
+        run: pip install -r requirements.txt
+      - name: Run live commentary
+        if: steps.guard.outputs.run == 'true'
+        run: |
+          URL="${{ inputs.url || 'https://www.youtube.com/watch?v=Bl1tKGZzPvk' }}"
+          TOPIC="${{ inputs.topic || 'SPACE' }}"
+          SOURCE="${{ inputs.source || 'SpaceX' }}"
+          TITLE="${{ inputs.title || 'SPACEX STARSHIP FLIGHT 16' }}"
+          EVERY="${{ inputs.every || '20' }}"
+          MINUTES="${{ inputs.minutes || '105' }}"
+          TEST_MODE="${{ inputs.test || false }}"
+          if [ "$TEST_MODE" != "true" ] && [ -z "$YOUTUBE_STREAM_KEY" ]; then
+            python -c "import telegram_notify as t; t.connected() and t.send('⚠️ Live Watchalong ready for SpaceX Starship Flight 16, but YOUTUBE_STREAM_KEY is not set in GitHub Secrets yet. Add YOUTUBE_STREAM_KEY and tap Run workflow on Live watchalong to go live.')"
+            echo "YOUTUBE_STREAM_KEY secret is not configured; sent Telegram reminder."
+            exit 0
+          fi
+          args=(--url "$URL" --topic "$TOPIC" --source "$SOURCE" --title "$TITLE" --every "$EVERY" --minutes "$MINUTES")
+          if [ "$TEST_MODE" = "true" ]; then args+=(--test); fi
+          python -u live_watchalong.py "${args[@]}"
+      - name: Upload dry-run video artifact
+        if: always() && inputs.test == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-watchalong-test
+          path: output/live_test.mp4
+          if-no-files-found: ignore
+          retention-days: 2

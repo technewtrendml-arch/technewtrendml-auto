@@ -1379,6 +1379,46 @@ class Live(unittest.TestCase):
         with self.assertRaises(live.PipelineError):
             live.stream_target("not a key")
 
+    def test_milestones_and_groq_fallback(self):
+        seen = set()
+        self.assertEqual(live.detect_milestones("T-0 and we have liftoff of Starship Flight 16!", seen), ["Liftoff"])
+        self.assertEqual(live.detect_milestones("Liftoff confirmed, hot-staging complete!", seen), ["Stage Separation"])
+        self.assertEqual(live.detect_milestones("Booster caught by Mechazilla chopsticks! Ship splashdown confirmed!", seen),
+                         ["Booster Catch", "Ship Catch / Landing"])
+        self.assertEqual(live.detect_milestones("Booster catch replay", seen), [])  # never duplicated
+        # Groq Whisper + Llama fallback works when GROQ_API_KEY is set.
+        stt = SimpleNamespace(status_code=200, json=lambda: {"text": "Starship liftoff confirmed"})
+        llm = SimpleNamespace(status_code=200, json=lambda: {"choices": [{"message": {"content": '{"heard":"liftoff","quiet":false,"comment":"x","names":[],"facts":[]}'}}]})
+        with mock.patch.dict("os.environ", GROQ_API_KEY="g"), \
+                mock.patch.object(live.requests, "post", side_effect=[stt, llm]) as post, \
+                contextlib.redirect_stdout(io.StringIO()):
+            reply = live.groq_comment(b"RIFF", "prompt")
+        self.assertIn('"heard":"liftoff"', reply)
+        self.assertEqual([c.args[0] for c in post.call_args_list], [live.GROQ_WHISPER_URL, live.GROQ_URL])
+
+    def test_scheduled_stream_retries_until_live(self):
+        calls = []
+
+        class FakeYDL:
+            def __init__(self, _):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def extract_info(self, url, download=False):
+                calls.append(url)
+                if len(calls) == 1:
+                    raise live.yt_dlp.utils.DownloadError("This live event will begin in 2 minutes.")
+                return {"channel": "SpaceX", "is_live": True, "url": "https://example.test/audio"}
+
+        with mock.patch.object(live.yt_dlp, "YoutubeDL", FakeYDL), \
+                mock.patch.object(live.time, "sleep"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            listener = live.Listener("https://www.youtube.com/watch?v=Bl1tKGZzPvk", 20, wait_live=True)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(listener.name_shown, "SpaceX")
+
 
 class Lips(unittest.TestCase):
     rate, fps = 8000, 30
