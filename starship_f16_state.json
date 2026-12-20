@@ -1,0 +1,96 @@
+{
+  "event": "SpaceX Starship Flight 16",
+  "seen_urls": [
+    "space.com/space-exploration/launches-spacecraft/spacex-aborts-starship-flight-16-launch-due-to-pad-fuel-leak-video",
+    "spaceflightnow.com/2026/12/20/live-coverage-spacex-attempts-full-rocket-recovery-with-starship-flight-16",
+    "news.google.com/rss/articles/CBMiswFBVV95cUxOV3FZd0Zxa01BME9GNEdBR0dhcHVYRDhjbUk4YmlDcTdvb2VKWThFcXJWZ2ZzMDAtdjNCWExWY2NyNWswTDljaVRvdnNIM1RZaURFYmdXcW9tUzktaE1EU0huSVlfTjFHZElQREZjbEVYUlhrd0ZLQmluUHZab2lOLXV0c0wtWWRPZnpTS25xQXF3TDR4d0E1OVRIQnl4S1FqZUVZUlBCNS1CTmk3emxRUm40cw",
+    "news.google.com/rss/articles/CBMixgFBVV95cUxQQUc2bWlmT3A1cldpMWJkdlFDMlBla3MxZ0tyc3dMY1lZUngxVWZ0SkNxclpvS2ZyRUxmM0JMaXFMTjh3Sm9kNU44ejVqYW11VGI4WUhCS25uTkJIZGR0M3VvUnprM0ZPTVYzTUNpdFFzV3JlUDdxV1F0ckMta3VoNm9yUEZJbEh4a2M0ZmFSdmxaWVI2UkVtQzEzclc2eEVkTzBtc0F1dVZaQmpWUEdidTY4R0ZlUVd6NE4yRzZlYk05OGw4dWc",
+    "space.com/space-exploration/launches-spacecraft/spacex-stacks-starship-megarocket-ahead-of-flight-16-double-catch-mission-photos",
+    "space.com/space-exploration/launches-spacecraft/spacex-launching-starship-megarockets-flight-16-on-dec-20-watch-it-live",
+    "news.google.com/rss/articles/CBMiuAFBVV95cUxQb3p1b3ZZb1hDWXRLODNTU2g5dlpPYmlJS09CcFowWEVYU20wb2JJU3BReWRjMmVGNGlIVmw1YTRPUWNFTnI0c0dNbGR1UmhSTkRJdUowYktzTXozV2pVNUszcnpOM2RCSUZLdTc2bGhXSmFOOEk5R09LWl9Da0p4NVR3X3ExeDVBM0pzS25KTFBjam5UVFVVSk9FLUZlWWcwOG9LMEp1SWtKU3ozaTJ2eG16OFVyLU84",
+    "news.google.com/rss/articles/CBMif0FVX3lxTFBxTmdNeDIzYUhSRjVveHpkMEtrQXJzM2lKdXljek1pbHVSaW5OM0RjcVNiN1RNajBqM1I5UGd0MFFFOXQ5QzBMbGh4ZmtYZi1VOFI4clRKNTVjT3pSN051OG1wQ1FUVmJmQTB0c0dCNjFORWYtMlJkYTlJa1pReTTSAYQBQVVfeXFMUGRKVDNFUHI0cGtrSzd0b0FKWlRza2hxQ3dWRmhybFVpM3g0U0ctRTVkdWR1WnE0VUdIbGdublIyMEN6djhRYUxXdU5BWWh3U0RqOVJ6N2VBNFhRcU5PSExLSW5IUlRDNno4ZllmSFpZdmhIdzVvS0thRHNfSExwQjlUVUFp"
+  ],
+  "seen_headlines": [
+    "Abort! SpaceX scrubs Starship Flight 16 launch due to pad fuel leak (video)",
+    "Propellant-system leak causes scrub of Starship Flight 16",
+    "Live coverage: SpaceX attempts full rocket recovery with Starship Flight 16",
+    "SpaceX Starship Flight 16: When To Watch Today’s Historic Double Catch",
+    "SpaceX stacks Starship megarocket ahead of Flight 16 double-catch mission (photos)",
+    "Watch SpaceX launch its Starship Flight 16 megarocket on Dec. 21 after pad abort (livestream schedule)",
+    "SpaceX postpones Starship test flight over launchpad issue",
+    "SpaceX prepares to launch new test flight of Starship, largest rocket ever flown"
+  ],
+  "milestones": [
+    "Launch Window & Countdown",
+    "Liftoff",
+    "Booster Catch / Landing",
+    "Ship Ascent & Orbit",
+    "Hold / Scrub / Delay"
+  ],
+  "updates": [
+    {
+      "slot": "12:00 AM Qatar",
+      "timestamp": "2026-12-20T21:48:05+00:00",
+      "milestones": [
+        "Launch Window & Countdown",
+        "Liftoff",
+        "Booster Catch / Landing",
+        "Ship Ascent & Orbit",
+        "Hold / Scrub / Delay"
+      ],
+      "english_summary": "SpaceX scrubbed the Starship Flight 16 launch attempt due to a ground-side propellant loading system leak during the countdown, with teams targeting repairs for the next available launch window.",
+      "youtube_url": ""
+    }
+  ],
+  "articles": [
+    {
+      "title": "Abort! SpaceX scrubs Starship Flight 16 launch due to pad fuel leak (video)",
+      "url": "https://www.space.com/space-exploration/launches-spacecraft/spacex-aborts-starship-flight-16-launch-due-to-pad-fuel-leak-video",
+      "source": "Space.com",
+      "text": "We'll have to wait at least another day to watch SpaceX's Starship fly again. SpaceX wanted to launch the 16th test flight of Starship , the biggest and most powerful rocket ever built, this afternoon (Dec. 20) from its Starbase site in South Texas. But a technical issue scuttled that plan with about 20 minutes left on the countdown clock. \"We had a leak on the ground side in our propellant loading system, so we are done for today,\" SpaceX spokesperson Dan Huot said during the company's launch webcast today. SpaceX has two days left in the current Flight 16 launch window — Monday (Dec. 21) and Tuesday (Dec. 22) — before standing down for the holidays. And it plans to try again on Monday. \"We expect to complete repairs quickly and are targeting our next launch attempt tomorrow,\" the company wrote via X today . The window on Monday is the same as it was today — a 75-minute stretch that begins at 4 p.m. EST (2100 GMT). The weather was a bit iffy for today's try, with about a 50% chance of Mother Nature cooperating. That probably won't be the case on Monday or Tuesday, according to Huot. \"So if we’re able to basically get in there, fix what we need to fix, and get to another attempt tomorrow, weather looks great,\" he said today. \"And then Ship catch weather on Tuesday will look really good as well.\" Ship is Starship's 171-foot-tall (52 meters) upper-stage spacecraft. As Huot noted, SpaceX wants to catch that vehicle with the Starbase launch tower's \"chopstick\" arms on Flight 16 — a milestone that will occur about 22.5 hours after launch, if all goes to plan. The Flight 16 plan also calls for a catch of Starship's Super Heavy first stage, which will take place just 6.5 minutes after launch. SpaceX has caught Super Heavy three times to date and Ship once (on Flight 15 , which"
+    },
+    {
+      "title": "Propellant-system leak causes scrub of Starship Flight 16",
+      "url": "https://spaceflightnow.com/2026/12/20/live-coverage-spacex-attempts-full-rocket-recovery-with-starship-flight-16/",
+      "source": "Spaceflight Now",
+      "text": "Screenshot Update Dec. 20, 4:05 p.m. EST (2105 UTC): SpaceX scrubbed the launch due to a ground side issue. SpaceX was hoping to catch both stages of its revolutionary Starship rocket during a test flight scheduled to liftoff Sunday, Dec. 20. However, a leak in the propellant loading system at Starbase, Texas, caused a scrub around 21 minutes prior to liftoff and is now targeting a launch no earlier than Monday, Dec. 21. “Postponing Starship launch to tomorrow. Several issues today, including questionable weather, some ships too close to flight path and launchpad glitches, make it prudent to push the date,” said SpaceX founder Elon Musk in a post on X. During the SpaceX broadcast, commentator Dan Huot said that teams experienced “a leak on the ground side in our propellant loading system.” In subsequent post on X, SpaceX described it as “a significant leak in our ground side propellant loading system” and added that they “expect to complete repairs quickly and are targeting [their] next launch attempt tomorrow.” If Monday doesn’t pan out, SpaceX has one more launch attempts available on Tuesday before they would need to stand down until Jan. 4, 2027. As things currently stand, Starship Flight 16 comes a little more than a month following Flight 15, a landmark for the program that was highlighted by the first recovery of a ship upper stage at the launch site. If SpaceX can recover both parts of the rocket, it would mark the first full recovery of an orbital-class rocket and the first catch of a third-generation Super Heavy booster. Liftoff from Pad 2 at Starbase, Texas, is scheduled during a window that opens at 3 p.m. CST (4 p.m. EST / 2100 UTC). The rocket will fly on a slightly southeasterly trajectory to begin a planned 22.5-hour-long mission, encompassing more than "
+    },
+    {
+      "title": "Live coverage: SpaceX attempts full rocket recovery with Starship Flight 16",
+      "url": "https://news.google.com/rss/articles/CBMiswFBVV95cUxOV3FZd0Zxa01BME9GNEdBR0dhcHVYRDhjbUk4YmlDcTdvb2VKWThFcXJWZ2ZzMDAtdjNCWExWY2NyNWswTDljaVRvdnNIM1RZaURFYmdXcW9tUzktaE1EU0huSVlfTjFHZElQREZjbEVYUlhrd0ZLQmluUHZab2lOLXV0c0wtWWRPZnpTS25xQXF3TDR4d0E1OVRIQnl4S1FqZUVZUlBCNS1CTmk3emxRUm40cw?oc=5",
+      "source": "Spaceflight Now",
+      "text": "Live coverage: SpaceX attempts full rocket recovery with Starship Flight 16 Spaceflight Now"
+    },
+    {
+      "title": "SpaceX Starship Flight 16: When To Watch Today’s Historic Double Catch",
+      "url": "https://news.google.com/rss/articles/CBMixgFBVV95cUxQQUc2bWlmT3A1cldpMWJkdlFDMlBla3MxZ0tyc3dMY1lZUngxVWZ0SkNxclpvS2ZyRUxmM0JMaXFMTjh3Sm9kNU44ejVqYW11VGI4WUhCS25uTkJIZGR0M3VvUnprM0ZPTVYzTUNpdFFzV3JlUDdxV1F0ckMta3VoNm9yUEZJbEh4a2M0ZmFSdmxaWVI2UkVtQzEzclc2eEVkTzBtc0F1dVZaQmpWUEdidTY4R0ZlUVd6NE4yRzZlYk05OGw4dWc?oc=5",
+      "source": "Forbes",
+      "text": "SpaceX Starship Flight 16: When To Watch Today’s Historic Double Catch Forbes"
+    },
+    {
+      "title": "SpaceX stacks Starship megarocket ahead of Flight 16 double-catch mission (photos)",
+      "url": "https://www.space.com/space-exploration/launches-spacecraft/spacex-stacks-starship-megarocket-ahead-of-flight-16-double-catch-mission-photos",
+      "source": "Space.com",
+      "text": "Starship has risen to its full, towering height ahead of its planned test flight tomorrow (Dec. 20). As these photos by Space.com's Josh Dinner show, SpaceX stacked the megarocket at Pad 2 at its Starbase site in South Texas today (Dec. 19), placing the Ship upper stage atop the Super Heavy booster with the launch tower's \"chopstick\" arms. The 408-foot-tall (124 meters) Starship is scheduled to launch from the site tomorrow, during a 75-minute window that opens at 4 p.m. EST (2100 GMT; 3 p.m. local Texas time). You can watch the action live here at Space.com. Tomorrow's test flight will be the 16th for Starship, the biggest and most powerful rocket ever built. The vehicle is also designed to be fully and rapidly reusable, a breakthrough that SpaceX thinks will revolutionize spaceflight. SpaceX aims to bring Super Heavy back to the launch pad about 6.5 minutes after launch tomorrow, catching the booster with the chopsticks. Ship, meanwhile, will make its way to low Earth orbit , where it will deploy 24 of SpaceX's next-gen Starlink V3 satellites. The upper stage will then come back for its own chopsticks catch on Monday afternoon (Dec. 21), about 22.5 hours after lifting off. SpaceX has caught Super Heavy on three previous Starship test flights, and it snagged Ship for the first time on Flight 15, which launched on Nov. 13. But it has never caught both stages on the same mission, so Flight 16 could be historic. Double catches will soon become routine, if all goes according to SpaceX's plan. The company will use Starship to build and maintain two giant constellations in LEO — next-gen Starlink, which will have 100,000 satellites , and the Starmind data-center network, which will feature a million spacecraft , according to Elon Musk. This will require a huge number of laun"
+    },
+    {
+      "title": "Watch SpaceX launch its Starship Flight 16 megarocket on Dec. 21 after pad abort (livestream schedule)",
+      "url": "https://www.space.com/space-exploration/launches-spacecraft/spacex-launching-starship-megarockets-flight-16-on-dec-20-watch-it-live",
+      "source": "Space.com",
+      "text": "Update for 4:30 p.m. EST: NEW LAUNCH DATE: SpaceX is now targeting Monday, Dec. 21, for the next launch attempt of its Starship Flight 16 megarocket after a pad abort on Sunday . A fuel leak in ground equipment is to blame. Liftoff is now set for 4 p.m. EST (2100 GMT) on Monday. SpaceX is counting down to what could be an epic Starship show on Monday (Dec. 21) after a fuel leak forced a launch abort on Sunday. The company aims to launch its Starship megarocket for the 16th time with this test flight, sending the vehicle aloft from its Starbase site in South Texas during a 75-minute window that opens at 4 p.m. EST (2100 GMT; 3 p.m. local Texas time). SpaceX attemted to launch Starship Flight 16 on Sunday, but aborted the flight 20 minutes before liftoff. \"During propellant load for Flight 16, we experienced a significant leak in our ground side propellant system and flight controllers called an abort to the operation,\" the company wrote in an update Sunday . \"We expect to complete repairs quickly and are targeting our next launch attempt tomorrow.\" If Starship Flight 16 does launch Monday, you can watch it live here at Space.com, starting about 30 minutes before liftoff. The action will continue into Tuesday (Dec. 22), if all goes according to plan, and you can tune in that day as well. Follow our Starship Flight 16 live launch updates here as we count down to liftoff. Starship is the biggest and most powerful rocket ever built, standing more than 400 feet (122 meters) tall when fully stacked. It consists of two elements: a first-stage booster called Super Heavy and a 171-foot-tall (52 meters) upper-stage spacecraft known as Ship. Both vehicles are designed to be fully and rapidly reusable, a pioneering innovation that SpaceX believes will transform spaceflight. The rock"
+    },
+    {
+      "title": "SpaceX postpones Starship test flight over launchpad issue",
+      "url": "https://news.google.com/rss/articles/CBMiuAFBVV95cUxQb3p1b3ZZb1hDWXRLODNTU2g5dlpPYmlJS09CcFowWEVYU20wb2JJU3BReWRjMmVGNGlIVmw1YTRPUWNFTnI0c0dNbGR1UmhSTkRJdUowYktzTXozV2pVNUszcnpOM2RCSUZLdTc2bGhXSmFOOEk5R09LWl9Da0p4NVR3X3ExeDVBM0pzS25KTFBjam5UVFVVSk9FLUZlWWcwOG9LMEp1SWtKU3ozaTJ2eG16OFVyLU84?oc=5",
+      "source": "Reuters",
+      "text": "SpaceX postpones Starship test flight over launchpad issue Reuters"
+    },
+    {
+      "title": "SpaceX prepares to launch new test flight of Starship, largest rocket ever flown",
+      "url": "https://news.google.com/rss/articles/CBMif0FVX3lxTFBxTmdNeDIzYUhSRjVveHpkMEtrQXJzM2lKdXljek1pbHVSaW5OM0RjcVNiN1RNajBqM1I5UGd0MFFFOXQ5QzBMbGh4ZmtYZi1VOFI4clRKNTVjT3pSN051OG1wQ1FUVmJmQTB0c0dCNjFORWYtMlJkYTlJa1pReTTSAYQBQVVfeXFMUGRKVDNFUHI0cGtrSzd0b0FKWlRza2hxQ3dWRmhybFVpM3g0U0ctRTVkdWR1WnE0VUdIbGdublIyMEN6djhRYUxXdU5BWWh3U0RqOVJ6N2VBNFhRcU5PSExLSW5IUlRDNno4ZllmSFpZdmhIdzVvS0thRHNfSExwQjlUVUFp?oc=5",
+      "source": "CNBC",
+      "text": "SpaceX prepares to launch new test flight of Starship, largest rocket ever flown CNBC"
+    }
+  ],
+  "phases": {}
+}
