@@ -208,7 +208,7 @@ class Script(unittest.TestCase):
     def test_amounts(self):
         facts = "21.5 billion transactions, 1.6 million shops, .34% of 500,000 cards, 41,500 fires"
         for good in ("2150 കോടി ഇടപാട്", "16 ലക്ഷം കടകൾ", "0.34 ശതമാനം", "5 ലക്ഷം കാർഡ്", "41,500 തീ",
-                     "ലക്ഷക്കണക്കിന് ആളുകൾ", "കോടിക്കണക്കിന് ആളുകൾ", "ആദ്യ ലക്ഷ്യം"):
+                     "ലക്ഷക്കണക്കിന് ആളുകൾ", "കോടിക്കണക്കിന് ആളുകൾ", "കോടികളുടെ സാമ്പത്തിക നേട്ടം", "ആദ്യ ലക്ഷ്യം"):
             with self.subTest(good):
                 generate_script._check_spoken(good, facts, "x")
         for bad in ("ഇരുനൂറ്റി പതിനഞ്ച് കോടി ഇടപാട്", "215 കോടി", "5 കോടി കാർഡ്", "അഞ്ച് ലക്ഷം കാർഡ്",

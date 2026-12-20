@@ -392,7 +392,7 @@ NUMBER_WORDS = ("one two three four five six seven eight nine ten eleven twelve"
 
 
 # Big numbers written as words would escape the check against the source.
-SPELLED = re.compile(r"(?<![\d\s])\s*(?:ലക്ഷം|ലക്ഷത്തി|കോടി(?!ക്കണ))"
+SPELLED = re.compile(r"(?<![\d\s])\s*(?:ലക്ഷം|ലക്ഷത്തി|കോടി(?!ക്കണ|കള))"
                      r"|പോയിന്റ് (?:പൂജ്യ|ഒന്ന|രണ്ട|മൂന്ന|നാല|അഞ്ച|ആറ|ഏഴ|എട്ട|ഒമ്പ)"
                      r"|നൂറ്റി|നൂറ്റമ്പ|ഇരുനൂറ|മുന്നൂറ|നാനൂറ|അഞ്ഞൂറ|അറുനൂറ|എഴുനൂറ|എണ്ണൂറ|തൊള്ളായിര"
                      r"|ആയിരത്തി|യിരത്തി|(?:ഇരുപ|മുപ്പ|നാൽപ|നാല്പ|അമ്പ|അറുപ|എഴുപ|എൺപ)ത്തി|തൊണ്ണൂറ്റി")
@@ -915,12 +915,12 @@ class Writer:
             return script
         return self.ask(prompt, data, schema, build_and_review)
 
-    def repair(self, draft: Reel | Bulletin, data, problem: str) -> Reel | Bulletin:
+    def repair(self, draft: Reel | Bulletin, data, problem: str, small: bool = True) -> Reel | Bulletin:
         """Have only the wrong parts of a draft written again."""
         shown = "\n".join(f'"{name}" ({len(getattr(*place))} characters): {getattr(*place)}'
                           for name, place in draft_parts(draft).items())
         answer = self.reply(f"{REPAIR_PROMPT}\nPROBLEMS\n{problem}\n\nFACTS\n"
-                            f"{json.dumps(data, ensure_ascii=False)}\n\nSCRIPT\n{shown}", Changes, small=True)
+                            f"{json.dumps(data, ensure_ascii=False)}\n\nSCRIPT\n{shown}", Changes, small=small)
         return changed(draft, Changes.model_validate_json(answer))
 
     def ask(self, prompt: str, data, schema, build):
@@ -930,7 +930,8 @@ class Writer:
             if draft is not None and repairs < REPAIRS:
                 repairs += 1
                 try:
-                    draft = self.repair(draft, data, problem)
+                    # Escalate to a full model if the first Gemma/lite repair didn't fix the draft.
+                    draft = self.repair(draft, data, problem, small=(repairs == 1))
                 except (ValidationError, ValueError) as error:
                     print(f"  The correction could not be used: {str(error)[:200]}")
                     continue  # the draft and its problem are still the same
@@ -1018,20 +1019,39 @@ def generate_script(articles: list[dict], reel: bool = True, bulletin: bool = Tr
             for i, s in enumerate(stories)]
     script = {"stories": stories}
     if bulletin:
-        # 5 stories of 53 seconds, or 4 of a minute. With only 3 the bulletin is shorter.
-        length = min(STORY_MOST, (sum(BULLETIN_LENGTH) // 2 - FRAME_LENGTH) // len(stories))
-        low, high = round(length * 0.95), round(length * 1.05)
-        limits = (low * len(stories) + FRAME_LENGTH - 60, high * len(stories) + FRAME_LENGTH + 60)
-        script["yt_script"] = writer.ask_checked(
-            BULLETIN_PROMPT.format(title=TITLE_LENGTH, hook="140 to 180", low=low, high=high,
-                                   words_low=low // CHARACTERS_PER_WORD,
-                                   words_high=high // CHARACTERS_PER_WORD, total_low=limits[0],
-                                   total_high=limits[1]),
-            data, Bulletin, lambda draft: build_bulletin(draft, stories, limits))
+        script["yt_script"], script["stories"] = _write_bulletin(writer, stories)
+        stories = script["stories"]
+        data = [{"id": i, **{k: s[k] for k in ("category", "title", "source", "unconfirmed", "facts")}}
+                for i, s in enumerate(stories)]
     if reel:
         script["ig_script"] = _write_reel(writer, data, stories)
     write_json(SCRIPT_FILE, script)
     return script
+
+
+def _write_bulletin(writer: Writer, stories: list[dict]) -> tuple[dict, list[dict]]:
+    """Write a checked bulletin; if one story keeps failing validation, drop back toward MIN_STORIES."""
+    current = list(stories)
+    while True:
+        data = [{"id": i, **{k: s[k] for k in ("category", "title", "source", "unconfirmed", "facts")}}
+                for i, s in enumerate(current)]
+        # 5 stories of 53 seconds, or 4 of a minute. With only 3 the bulletin is shorter.
+        length = min(STORY_MOST, (sum(BULLETIN_LENGTH) // 2 - FRAME_LENGTH) // len(current))
+        low, high = round(length * 0.95), round(length * 1.05)
+        limits = (low * len(current) + FRAME_LENGTH - 60, high * len(current) + FRAME_LENGTH + 60)
+        try:
+            yt_script = writer.ask_checked(
+                BULLETIN_PROMPT.format(title=TITLE_LENGTH, hook="140 to 180", low=low, high=high,
+                                       words_low=low // CHARACTERS_PER_WORD,
+                                       words_high=high // CHARACTERS_PER_WORD, total_low=limits[0],
+                                       total_high=limits[1]),
+                data, Bulletin, lambda draft: build_bulletin(draft, current, limits))
+            return yt_script, current
+        except PipelineError as error:
+            if len(current) <= MIN_STORIES or "No Gemini model" in str(error):
+                raise
+            dropped = current.pop()
+            print(f"  Dropping '{dropped['title'][:60]}' and retrying bulletin with {len(current)} stories")
 
 
 def _write_reel(writer: Writer, data: list[dict], stories: list[dict]) -> dict:
