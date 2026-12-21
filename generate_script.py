@@ -849,9 +849,12 @@ class Writer:
                 order = sorted(self.models, key=lambda m: (m != GEMMA, "lite" not in m))
             else:
                 order = list(self.models)
+            allow_lite_careful = careful and (
+                round_number >= min(3, rounds - 1) or not any("lite" not in m for m in self.models)
+            )
             for model in order:
-                if (careful or wait_for_good) and "lite" in model:
-                    continue  # the small models overlook errors, tried on a real one
+                if (wait_for_good or (careful and not allow_lite_careful)) and "lite" in model:
+                    continue  # prefer full Flash/Gemma models first; fall back to lite only when all are busy/429
                 try:
                     client = self.slow_client if model == GEMMA or schema in (*PARTS, Review) else self.client
                     reply = client.models.generate_content(
@@ -874,8 +877,7 @@ class Writer:
                 answer = self._ask_outside(contents, schema)
                 if answer:
                     return answer
-            if not (not careful and self.outside) and not any(
-                    not careful or "lite" not in model for model in self.models):
+            if not (not careful and self.outside) and not self.models:
                 break
             if round_number < rounds - 1:
                 time.sleep(min(60, 20 * (round_number + 1)))

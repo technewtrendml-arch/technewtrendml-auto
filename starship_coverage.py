@@ -659,22 +659,27 @@ LENGTH TARGET (CRITICAL for 10-minute total runtime):
 
 Return JSON matching HighlightPartA schema.
 """
-    part_a, again = None, ""
+    part_a, sections_a, again = None, [], ""
     for attempt in range(4):
         raw = writer.reply(prompt_a + again, HighlightPartA, rounds=1 if attempt < 2 else 2)
         try:
             candidate = HighlightPartA.model_validate_json(_json_object(raw))
             if len(candidate.chapters) != 4:
                 raise ValueError(f"expected 4 chapters in Part 1, got {len(candidate.chapters)}")
-            _clean_text(candidate.intro)
+            intro_sec = _section(None, _clean_text(candidate.intro), facts_text, "intro", [])
+            built_a = [intro_sec]
             for idx, ch in enumerate(candidate.chapters):
                 text = _clean_text(ch.narration)
                 if not 750 <= len(text) <= 1600:
                     raise ValueError(f"chapter {idx + 1} length {len(text)} outside 750-1600")
-            part_a = candidate
+                sec = _section(idx, text, facts_text, f"chapter_{idx + 1}", ch.names)
+                sec["chapter"] = ch.chapter[:45]
+                sec["headline"] = "STARSHIP FLIGHT 16"
+                built_a.append(sec)
+            part_a, sections_a = candidate, built_a
             break
         except ValueError as error:
-            again = f"\nFix validation issue: {error}"
+            again = f"\nFix validation issue (keep all spoken text in Malayalam letters with digits for counts/specs): {error}"
     if not part_a:
         raise PipelineError(f"Could not generate Part 1 of Starship Flight 16 ({phase}) Highlight")
 
@@ -701,29 +706,35 @@ LENGTH TARGET (CRITICAL for 10-minute total runtime):
 
 Return JSON matching HighlightPartB schema.
 """
-    part_b, again = None, ""
+    part_b, sections_b, again = None, [], ""
     for attempt in range(4):
         raw = writer.reply(prompt_b + again, HighlightPartB, rounds=1 if attempt < 2 else 2)
         try:
             candidate = HighlightPartB.model_validate_json(_json_object(raw))
             if len(candidate.chapters) != 4:
                 raise ValueError(f"expected 4 chapters in Part 2, got {len(candidate.chapters)}")
-            _clean_text(candidate.outro)
+            built_b = []
             for idx, ch in enumerate(candidate.chapters):
                 text = _clean_text(ch.narration)
                 if not 750 <= len(text) <= 1600:
                     raise ValueError(f"chapter {idx + 5} length {len(text)} outside 750-1600")
-            part_b = candidate
+                sec = _section(idx + 4, text, facts_text, f"chapter_{idx + 5}", ch.names)
+                sec["chapter"] = ch.chapter[:45]
+                sec["headline"] = "STARSHIP FLIGHT 16"
+                built_b.append(sec)
+            outro_sec = _section(None, _clean_text(candidate.outro), facts_text, "outro", [])
+            outro_sec["chapter"] = "Subscribe & Final Thoughts"
+            built_b.append(outro_sec)
+            part_b, sections_b = candidate, built_b
             break
         except ValueError as error:
-            again = f"\nFix validation issue: {error}"
+            again = f"\nFix validation issue (keep all spoken text in Malayalam letters with digits for counts/specs): {error}"
     if not part_b:
         raise PipelineError(f"Could not generate Part 2 of Starship Flight 16 ({phase}) Highlight")
 
     all_chapters = [*part_a.chapters, *part_b.chapters]
     stories = []
-    sections = [_section(None, _clean_text(part_a.intro), facts_text, "intro", [])]
-    for idx, ch in enumerate(all_chapters):
+    for idx, _ in enumerate(all_chapters):
         src = sources[idx % len(sources)]
         stories.append({
             "title": src["title"],
@@ -733,13 +744,7 @@ Return JSON matching HighlightPartB schema.
             "subject": "SpaceX Starship",
             "more_sources": [{"source": s["source"], "url": s["url"]} for s in sources if s["url"] != src["url"]][:3] if idx == 0 else [],
         })
-        sec = _section(idx, _clean_text(ch.narration), facts_text, f"chapter_{idx + 1}", ch.names)
-        sec["chapter"] = ch.chapter[:45]
-        sec["headline"] = "STARSHIP FLIGHT 16"
-        sections.append(sec)
-    outro_sec = _section(None, _clean_text(part_b.outro), facts_text, "outro", [])
-    outro_sec["chapter"] = "Subscribe & Final Thoughts"
-    sections.append(outro_sec)
+    sections = [*sections_a, *sections_b]
 
     script = {
         "breaking": False,

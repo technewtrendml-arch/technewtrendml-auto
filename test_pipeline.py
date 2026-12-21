@@ -212,6 +212,13 @@ class Script(unittest.TestCase):
                      "ലക്ഷക്കണക്കിന് ആളുകൾ", "കോടിക്കണക്കിന് ആളുകൾ", "കോടികളുടെ സാമ്പത്തിക നേട്ടം", "ആദ്യ ലക്ഷ്യം"):
             with self.subTest(good):
                 generate_script._check_spoken(good, facts, "x")
+        # Compound Malayalam number words (>= 20) auto-normalize to digits and validate against facts.
+        space_facts = "33 Raptor engines, $250 million settlement, 513 units"
+        for normalized, expected_digit in (("മുപ്പത്തിമൂന്ന് റാപ്റ്റർ എൻജിനുകൾ", "33"),
+                                           ("ഇരുപത്തഞ്ച് കോടി ഡോളർ", "25"),
+                                           ("അഞ്ഞൂറ്റിപ്പതിമൂന്ന് യൂണിറ്റ്", "513")):
+            with self.subTest(normalized):
+                self.assertIn(expected_digit, generate_script._check_spoken(normalized, space_facts, "x"))
         for bad in ("ഇരുനൂറ്റി പതിനഞ്ച് കോടി ഇടപാട്", "215 കോടി", "5 കോടി കാർഡ്", "അഞ്ച് ലക്ഷം കാർഡ്",
                     "പൂജ്യം പോയിന്റ് മൂന്നേ നാല് ശതമാനം", "നാല്പത്തൊന്നായിരത്തി അഞ്ഞൂറ് തീ"):
             with self.subTest(bad), self.assertRaises(ValueError):
@@ -525,6 +532,26 @@ class Script(unittest.TestCase):
             self.assertEqual(generate_script.Writer().reply("x", generate_script.Choice), '{"a": 1}')
             self.assertEqual([call.args[0] for call in post.call_args_list],
                              [generate_script.OPENROUTER_URL, generate_script.GROQ_URL])
+
+    def test_careful_review_falls_back_to_lite_when_flash_and_gemma_are_down(self):
+        asked = []
+
+        def answer(model, **_):
+            asked.append(model)
+            if "lite" in model:
+                return SimpleNamespace(text='{"claims": []}')
+            raise generate_script.errors.ServerError(503, {"error": {"message": "busy"}})
+
+        client = SimpleNamespace(models=SimpleNamespace(generate_content=answer))
+        with mock.patch.object(generate_script.genai, "Client", return_value=client), \
+                mock.patch.object(generate_script.time, "sleep"), \
+                mock.patch.dict("os.environ", GEMINI_API_KEY="k", GEMINI_MODEL="", OPENROUTER_API_KEY="", GROQ_API_KEY=""), \
+                contextlib.redirect_stdout(io.StringIO()):
+            reply = generate_script.Writer().reply("x", generate_script.Review, rounds=4, careful=True)
+        self.assertEqual(reply, '{"claims": []}')
+        # Full Flash/Gemma models were tried first across initial rounds before falling back to lite.
+        self.assertNotIn("lite", asked[0])
+        self.assertIn("lite", asked[-1])
 
     def test_every_topic_is_covered(self):
         picks = [{"category": c, "facts": "x" * n, "n": i} for i, (c, n) in enumerate(

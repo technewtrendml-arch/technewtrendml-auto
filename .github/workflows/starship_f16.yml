@@ -1,19 +1,9 @@
 name: SpaceX Starship Flight 16 Coverage
 
-# Quota-safe automated SpaceX Starship Flight 16 coverage for Dec 20-21, 2026:
-# - 12:00 AM Qatar (21:00 UTC Dec 20): Real-time Telegram launch-start alert (0 YouTube quota)
-# - 12:30 AM Qatar (21:30 UTC Dec 20): Video #1 — 10-min Opening Phase Highlight (YouTube public + Telegram)
-# - 1:00, 1:30, 2:00, 2:30 AM Qatar:   Deduplicated Telegram milestone alerts (0 YouTube quota)
-# - 3:00 AM Qatar (00:00 UTC Dec 21):  Video #2 — 10-min Orbital Phase Highlight (YouTube public + Telegram)
-# Uses ONLY official Public Domain / CC media (NASA, SpaceX CC0 Flickr, Wikimedia Commons)
-# with ml-IN-Chirp3-HD-Puck voice, clean subtitle-free studio frame, and bilingual SEO.
+# Scheduled triggers are PAUSED following the Dec 20 pad fuel-leak scrub.
+# Use manual Run workflow (workflow_dispatch) anytime, or use live_watchalong.yml
+# once YouTube Live unlocks tonight at 7:51 PM Qatar / 10:21 PM IST.
 on:
-  schedule:
-    - cron: "0 21 20 12 *"     # 12:00 AM Qatar / 2:30 AM IST — Telegram Launch Window Start Alert
-    - cron: "30 21 20 12 *"    # 12:30 AM Qatar / 3:00 AM IST — Video #1: 10-Min Opening Highlight
-    - cron: "0,30 22 20 12 *"  # 1:00 & 1:30 AM Qatar — Telegram Milestone Alerts
-    - cron: "0,30 23 20 12 *"  # 2:00 & 2:30 AM Qatar — Telegram Milestone Alerts
-    - cron: "0 0 21 12 *"      # 3:00 AM Qatar / 5:30 AM IST — Video #2: 10-Min Orbital Highlight
   workflow_dispatch:
     inputs:
       mode:

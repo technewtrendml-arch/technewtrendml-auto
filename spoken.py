@@ -125,17 +125,27 @@ def _malayalam_words() -> dict[str, str]:
     stems.append(("തൊണ്ണൂറ്", "തൊണ്ണൂറ്റി", 90))
     for full, start, value in stems:
         words[full] = value
+        # Elided stem without trailing ി for vowel-initial ones: ഇരുപത്തൊന്ന് (21), ഇരുപത്തഞ്ച് (25), ഇരുപത്താറ് (26)...
+        elided = start[:-1] if start.endswith("ി") else ""
         for i in range(9):
             words[start + joined[i]] = words[f"{start} {ones[i]}"] = words[start + ones[i]] = value + i + 1
+            if elided and ones[i][0] in "ഒഅആഏഎ":
+                vowel_sign = {"ഒ": "ൊ", "അ": "", "ആ": "ാ", "ഏ": "േ", "എ": "െ"}[ones[i][0]]
+                words[elided + vowel_sign + ones[i][1:]] = value + i + 1
     small = dict(words)
-    # നൂറ്റി + ഇരുപത് = നൂറ്റിയിരുപത്
+    # നൂറ്റി + ഇരുപത് = നൂറ്റിയിരുപത്, നൂറ്റി + അമ്പത് = നൂറ്റമ്പത്, നൂറ്റി + പതിമൂന്ന് = നൂറ്റിപ്പതിമൂന്ന്
     for first, sign in (("ഇ", "യി"), ("അ", "യ"), ("എ", "യെ"), ("ഒ", "യൊ"), ("ആ", "യാ"), ("ഏ", "യേ")):
         small |= {sign + word[1:]: value for word, value in words.items() if word[0] == first}
+    for first in ("പ", "മ", "ന", "ത"):
+        small |= {first + "്" + first + word[1:]: value for word, value in words.items() if word[0] == first}
     hundreds = ["നൂറ്", "ഇരുനൂറ്", "മുന്നൂറ്", "നാനൂറ്", "അഞ്ഞൂറ്", "അറുനൂറ്", "എഴുനൂറ്", "എണ്ണൂറ്"]
     for i, word in enumerate(hundreds, 1):
         words[word] = 100 * i
         for rest, value in small.items():
             words[f"{word}റി {rest}"] = words[f"{word}റി{rest}"] = 100 * i + value
+            if rest[0] in "അആഏഎഒ":
+                vowel_sign = {"ഒ": "ൊ", "അ": "", "ആ": "ാ", "ഏ": "േ", "എ": "െ"}[rest[0]]
+                words[f"{word}റ{vowel_sign}{rest[1:]}"] = 100 * i + value
     thousands = ("ആയിരം രണ്ടായിരം മൂവായിരം നാലായിരം അയ്യായിരം ആറായിരം ഏഴായിരം എട്ടായിരം ഒമ്പതിനായിരം "
                  "പതിനായിരം പതിനൊന്നായിരം പന്ത്രണ്ടായിരം").split()
     words |= {word: 1000 * i for i, word in enumerate(thousands, 1)} | {"ഒൻപതിനായിരം": 9000}
@@ -188,10 +198,14 @@ def to_digits(text: str, facts: str = "") -> str:
     names = {n for n in name_numbers(facts) if n.isdigit() and int(n) > 9}
 
     def digits(match):
-        number, rest = malayalam[match.group(1)], match.string[match.end():]
-        if match.group(1) == "ഒരു":  # "one 5G phone" is not a number
+        word, number, rest = match.group(1), malayalam[match.group(1)], match.string[match.end():]
+        if word == "ഒരു":  # "one 5G phone" is not a number
             return match.group()
-        return number if number in names or re.match(rf"[\s-]?(?:{UNIT}|{SUFFIX})", rest) else match.group()
+        # Auto-normalize compound Malayalam number words (>= 20, e.g. മുപ്പത്തിമൂന്ന് -> 33, ഇരുപത്തഞ്ച് -> 25)
+        # so they are verified mathematically against facts instead of crashing with SPELLED.
+        if int(number) >= 20 or number in names or re.match(rf"[\s-]?(?:{UNIT}|{SUFFIX})", rest):
+            return number
+        return match.group()
 
     text = re.sub(rf"(?<!{LETTER})സീറോ ടു (?={LETTER})", "0 ടു ", words.sub(digits, text))
 
