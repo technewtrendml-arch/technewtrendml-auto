@@ -421,5 +421,41 @@
     "platform": "youtube_short",
     "media_id": "0X7Wu3lGD8s",
     "posted_at": "2026-12-21T03:23:53+00:00"
+  },
+  {
+    "url": "androidauthority.com/motorola-razr-flex-27-hands-on-video-leak-3748510",
+    "title": "Motorola Razr Flex 27 looks stunning in new hands-on video ahead of CES launch (Update: Another one)",
+    "normalized_title": "27 ahead another ces flex hands launch looks motorola one razr stunning update video",
+    "source": "Android Authority",
+    "platform": "youtube",
+    "media_id": "9Kzigz_ffcE",
+    "posted_at": "2026-12-21T08:33:11+00:00"
+  },
+  {
+    "url": "motor1.com/news/819506/bmw-m3-electric-quarter-mile",
+    "title": "Electric BMW M3 Runs 9.91-Second Quarter Mile, Hits 60 MPH In Under 3 Seconds",
+    "normalized_title": "3 60 9 91 bmw electric hits m3 mile mph quarter runs second seconds under",
+    "source": "Motor1",
+    "platform": "youtube",
+    "media_id": "9Kzigz_ffcE",
+    "posted_at": "2026-12-21T08:33:11+00:00"
+  },
+  {
+    "url": "techcrunch.com/2026/12/20/us-senate-passes-new-chip-export-controls",
+    "title": "US Senate passes new chip export controls",
+    "normalized_title": "chip controls export passes senate us",
+    "source": "TechCrunch",
+    "platform": "youtube",
+    "media_id": "9Kzigz_ffcE",
+    "posted_at": "2026-12-21T08:33:11+00:00"
+  },
+  {
+    "url": "thehackernews.com/2026/12/fbi-exposes-north-korea-linked-fake.html",
+    "title": "FBI Exposes North Korea-Linked Fake Blockchain Firm Linked to $6.3 Billion Binance Heist",
+    "normalized_title": "3 6 billion binance blockchain exposes fake fbi firm heist korea linked north",
+    "source": "The Hacker News",
+    "platform": "youtube",
+    "media_id": "9Kzigz_ffcE",
+    "posted_at": "2026-12-21T08:33:11+00:00"
   }
 ]
