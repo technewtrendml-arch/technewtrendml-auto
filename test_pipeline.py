@@ -1447,6 +1447,81 @@ class Live(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(listener.name_shown, "SpaceX")
 
+    def test_non_youtube_hls_direct_and_offline_wait(self):
+        # Direct audio/HLS stream falls back cleanly when yt-dlp says Unsupported URL.
+        class UnsupportedYDL:
+            def __init__(self, _):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def extract_info(self, url, download=False):
+                raise live.yt_dlp.utils.DownloadError(f"ERROR: Unsupported URL: {url}")
+
+        with mock.patch.object(live.yt_dlp, "YoutubeDL", UnsupportedYDL):
+            direct = live.Listener("https://npr-ice.streamguys1.com/live.mp3", 20, wait_live=False)
+        self.assertTrue(direct.address["is_live"])
+        self.assertEqual(direct.address["url"], "https://npr-ice.streamguys1.com/live.mp3")
+
+        # Twitch/X offline stream waits until live and unwraps playlist entries.
+        attempts = []
+        class OfflineThenLiveYDL:
+            def __init__(self, _):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def extract_info(self, url, download=False):
+                attempts.append(url)
+                if len(attempts) == 1:
+                    raise live.yt_dlp.utils.DownloadError("ERROR: [twitch:stream] nasa: The channel is not currently live")
+                return {"entries": [{"channel": "SpaceX", "is_live": True, "url": "https://example.test/live.m3u8"}]}
+
+        with mock.patch.object(live.yt_dlp, "YoutubeDL", OfflineThenLiveYDL), \
+                mock.patch.object(live.time, "sleep"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            stream = live.Listener("https://x.com/SpaceX", 20, wait_live=True)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(stream.address["url"], "https://example.test/live.m3u8")
+        self.assertEqual(stream.name_shown, "SpaceX")
+
+    def test_seo_title_and_no_avatar_stage(self):
+        self.assertEqual(
+            live.seo_live_title("SpaceX Starship Flight 16 Live | Malayalam Commentary | Watch Along"),
+            "SpaceX Starship Flight 16 Live | Malayalam Commentary | Watch Along",
+        )
+        self.assertEqual(
+            live.seo_live_title("Apple WWDC 2026 Keynote"),
+            "Apple WWDC 2026 Keynote Live | Malayalam Commentary | @technewtrendml",
+        )
+        self.assertEqual(
+            live.banner_title("SpaceX Starship Flight 16 Live | Malayalam Commentary | Watch Along"),
+            "SpaceX Starship Flight 16",
+        )
+        # Dashboard mode (audio-only / fallback) renders non-black 720p RGB with live waveform.
+        fake_producer = SimpleNamespace(
+            headline="SpaceX Starship Flight 16",
+            source="SpaceX",
+        )
+        stage = live.Stage(fake_producer, "SPACE", video_feed=None)
+        audio = (np.sin(np.linspace(0, 40, 1470)) * 0.6).astype(np.float32)
+        with contextlib.redirect_stdout(io.StringIO()):
+            dash_frame = stage.draw(45, audio, speaking=True)
+        self.assertEqual(dash_frame.shape, (720, 1280, 3))
+        self.assertTrue(live._is_non_black(dash_frame))
+
+        # Source video mode blends minimal overlay cleanly without black frames.
+        sample_video = np.full((720, 1280, 3), (45, 70, 110), np.uint8)
+        fake_feed = SimpleNamespace(latest=lambda: sample_video)
+        video_stage = live.Stage(fake_producer, "SPACE", video_feed=fake_feed)
+        with contextlib.redirect_stdout(io.StringIO()):
+            vid_frame = video_stage.draw(45, audio, speaking=True)
+        self.assertEqual(vid_frame.shape, (720, 1280, 3))
+        self.assertFalse(np.array_equal(vid_frame[:96], sample_video[:96]))  # top overlay blended
+        self.assertTrue(np.array_equal(vid_frame[120:], sample_video[120:]))  # unobstructed video below top bar
+
 
 class Lips(unittest.TestCase):
     rate, fps = 8000, 30

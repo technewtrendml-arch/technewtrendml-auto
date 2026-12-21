@@ -1,17 +1,20 @@
 """Live Malayalam commentary about a launch event that is being streamed somewhere else.
 
-python live_watchalong.py --url "<LIVE_STREAM_URL>" --topic MOBILE --test
-python live_watchalong.py --url "<LIVE_STREAM_URL>" --topic MOBILE --rtmp "<YOUTUBE_STREAM_KEY>"
+python live_watchalong.py --url "<LIVE_STREAM_URL>" --topic SPACE --test
+python live_watchalong.py --url "<LIVE_STREAM_URL>" --topic SPACE --rtmp "<YOUTUBE_STREAM_KEY>"
 
 --test writes output/live_test.mp4 instead of going on air. The stream key can also stand in .env
 as YOUTUBE_STREAM_KEY, which keeps it out of the command history. Ctrl+C ends the broadcast.
 
-The sound of the event is only listened to. Neither its sound nor its picture is ever sent out:
-viewers get the studio, the anchor's own words, a board with the key facts, stock footage and the
-pictures in assets/live (press pictures that you are allowed to use; add them at any time).
+Visual layout (no avatar, never blank/black):
+- When the source URL provides live video, renders the live video full-frame (1280x720) with a
+  minimal translucent @technewtrendml / LIVE broadcast overlay.
+- When the source URL is audio-only (or video is buffering/unavailable/black), renders an animated
+  dark space mission dashboard (1280x720) with a real-time audio waveform, mission title, and LIVE
+  badge.
 """
 import argparse
-import itertools
+import math
 import queue
 import re
 import socket
@@ -27,22 +30,21 @@ import requests
 import yt_dlp
 from google.genai import types
 from google.genai._interactions_errors import APIConnectionError, APIStatusError
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 from pydantic import BaseModel
 
 import render_reel as studio
 import telegram_notify as telegram
-from captions import TextPainter, caption_layer, caption_times, split_captions
+from captions import FONT_DIR, TextPainter, caption_layer, caption_times, ensure_font, split_captions
 from common import OUTPUT_DIR, ROOT, WORK_DIR, PipelineError, run_ffmpeg, setting
-from fetch_media import SAMPLE_RATE, _gemini_audio, _story_clips, cloud_voice, voice_routes
+from fetch_media import SAMPLE_RATE, _gemini_audio, cloud_voice, voice_routes
 from generate_script import (GROQ_MODEL, GROQ_URL, Name, Writer, _clean, _json_object, _numbers,
                              _section, allowed_numbers)
 from screen_text import spoken_pieces, to_screen
 from spoken import amounts_in_words
-from lip_sync import (LEVELS, MOUTH_BOX, _face_mask, _on_face, mouth_openness, mouth_shapes)
 from soundtrack import BED_LEVEL, DUCKED_LEVEL, _decode, loop_music, theme_file, trim_theme
 
-# topic: (category of the channel, verified subject for real media)
+# topic: (category of the channel, default subject label)
 TOPICS = {
     "AUTO": ("cars", "Tesla electric car", []),
     "MOBILE": ("mobile", "iPhone smartphone", []),
@@ -61,22 +63,18 @@ MILESTONES = [
     ("Orbit / Payload Deploy", re.compile(r"\b(?:seco|orbital insertion|starlink deploy\w*|payload deploy\w*)\b", re.I)),
 ]
 FPS = studio.FPS
-SIZE = (1280, 720)  # two thirds of the bulletin, so an ordinary computer keeps up
-PRESS_FOLDER = ROOT / "assets" / "live"
+SIZE = (1280, 720)
+FRAME_BYTES = SIZE[0] * SIZE[1] * 3
 TEST_FILE = OUTPUT_DIR / "live_test.mp4"
 YOUTUBE_ADDRESS = "rtmps://a.rtmps.youtube.com:443/live2/"
 LISTEN_SECONDS = 20  # short 10-30s real-time commentary chunks
 WAIT_POLL_SECONDS = 30  # poll interval while waiting for a scheduled stream to go live
 LISTEN_RATE = 16_000
 COMMENT_LENGTH = (100, 420)  # concise real-time spoken Malayalam bursts
-BOARD_ROWS = 6
-PICTURE_SECONDS = 8
 MAX_RESTARTS = 20
-MEDIA = (560, 106, 1254, 496)  # the big screen at this size; video needs even numbers
-BOARD_WIDTH = 390
-STRIP_TOP = studio.STRIP_TOP * 2 // 3
-PANEL = (540, 720)
-MOUTH_SPOT = (MOUTH_BOX[0] // 2, (MOUTH_BOX[1] - studio.PANEL_TOP) // 2)
+VIDEO_FRESH_SECONDS = 3.5
+AUDIO_ONLY_RE = re.compile(r"\.(?:mp3|aac|ogg|wav|flac|m4a|opus)(?:$|\?)", re.I)
+VIDEO_EXT_RE = re.compile(r"\.(?:mp4|mkv|mov|webm|ts|m4v|avi)(?:$|\?)", re.I)
 OPENING = ("നമസ്കാരം! ടെക് ന്യൂ ട്രെൻഡ് മലയാളം ലൈവിലേക്ക് സ്വാഗതം... ലോഞ്ചിലെ ഓരോ നിമിഷവും "
            "തത്സമയം മലയാളത്തിൽ നമുക്ക് ഒരുമിച്ച് കാണാം! നിങ്ങളുടെ അഭിപ്രായം കമന്റിൽ എഴുതൂ.")
 CLOSING = ("അപ്പോൾ ഇന്നത്തെ ലൈവ് കവറേജ് ഇവിടെ പൂർത്തിയാവുകയാണ്! ഇതിൽ നിങ്ങൾക്ക് ഏറ്റവും "
@@ -125,7 +123,21 @@ class Comment(BaseModel):
     facts: list[Fact]
 
 
-# ---------------------------------------------------------------- listening
+# ---------------------------------------------------------------- listening & live video feed
+
+def _has_video_stream(info: dict, url: str) -> bool:
+    """True when the extracted stream carries video frames rather than audio only."""
+    if AUDIO_ONLY_RE.search(url):
+        return False
+    vcodec = info.get("vcodec")
+    if vcodec == "none":
+        return False
+    if vcodec or info.get("height") or info.get("width"):
+        return True
+    if info.get("protocol") in ("m3u8", "m3u8_native") or re.search(r"\.m3u8(?:$|\?)", url, re.I):
+        return True
+    return False
+
 
 class Listener(threading.Thread):
     """Reads the sound of the event and keeps the newest pieces for the writer."""
@@ -139,21 +151,46 @@ class Listener(threading.Thread):
         self.name_shown = Path(url).stem if self.local else ""
         self.pieces, self.ended, self.stopping = queue.Queue(maxsize=2), False, False
         self.process = None
+        self.has_video = bool(VIDEO_EXT_RE.search(url)) if self.local else False
+        self.address = {"url": url, "is_live": False, "http_headers": {}}
         if not self.local:
             self.address = self._find()
+            self.has_video = _has_video_stream(self.address, self.url)
 
     def _find(self) -> dict:
-        options = {"quiet": True, "no_warnings": True, "noplaylist": True,
-                   "format": "bestaudio/worst"}
+        options = {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "format": "best[height<=720][vcodec!=none][acodec!=none]/best[vcodec!=none]/bestaudio/best",
+        }
         while not self.stopping:
             try:
                 with yt_dlp.YoutubeDL(options) as finder:
                     info = finder.extract_info(self.url, download=False)
+                if info and not info.get("url") and info.get("entries"):
+                    entries = [entry for entry in info["entries"] if entry]
+                    if entries:
+                        info = next((e for e in entries if e.get("is_live")), entries[0])
+                if not info or not info.get("url"):
+                    raise PipelineError("The event returned no playable stream URL")
+                if info.get("is_live") is None and (
+                    info.get("protocol") in ("m3u8", "m3u8_native")
+                    or re.search(r"\.(?:m3u8|mp3|aac|ogg)(?:$|\?)|/(?:live|stream)", self.url, re.I)
+                ):
+                    info["is_live"] = True
                 self.name_shown = info.get("channel") or info.get("uploader") or info.get("extractor_key", "")
                 return info
             except yt_dlp.utils.DownloadError as error:
                 message = str(error)
-                upcoming = bool(re.search(r"will begin in|premieres in|live event will begin", message, re.I))
+                if re.search(r"Unsupported URL", message, re.I) and re.search(
+                    r"\.(?:m3u8|mp3|aac|ogg|pls)(?:$|\?)|/(?:live|stream)", self.url, re.I
+                ):
+                    self.name_shown = re.sub(r"^https?://(?:www\.)?|/.*$", "", self.url)
+                    return {"url": self.url, "is_live": True, "http_headers": {}}
+                upcoming = bool(re.search(
+                    r"will begin in|premieres in|live event will begin|is offline|not (?:currently )?live|upcoming",
+                    message, re.I))
                 if upcoming and self.wait_live and not self.stopping:
                     print(f"  Stream not live yet ({message.splitlines()[0][:100]}); retrying in {WAIT_POLL_SECONDS}s")
                     time.sleep(WAIT_POLL_SECONDS)
@@ -161,16 +198,18 @@ class Listener(threading.Thread):
                 raise PipelineError(f"The event cannot be opened: {error}") from error
         raise PipelineError("Stopped while waiting for the live stream")
 
-    def _open(self) -> subprocess.Popen:
+    def _source_args(self) -> list[str]:
         if self.local:
-            source = ["-re", "-i", self.url]  # at the speed of a real event
-        else:
-            headers = "".join(f"{k}: {v}\r\n" for k, v in self.address.get("http_headers", {}).items())
-            pace = [] if self.address.get("is_live") else ["-re"]
-            source = [*pace, "-headers", headers, "-i", self.address["url"]]
+            return ["-re", "-i", self.url]
+        headers = "".join(f"{k}: {v}\r\n" for k, v in self.address.get("http_headers", {}).items())
+        pace = [] if self.address.get("is_live") else ["-re"]
+        header_args = ["-headers", headers] if headers else []
+        return [*pace, *header_args, "-i", self.address["url"]]
+
+    def _open(self) -> subprocess.Popen:
         return subprocess.Popen(
             [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "quiet", "-nostdin",
-             *source, "-vn", "-ac", "1", "-ar", str(LISTEN_RATE), "-f", "s16le", "-"],
+             *self._source_args(), "-vn", "-ac", "1", "-ar", str(LISTEN_RATE), "-f", "s16le", "-"],
             stdout=subprocess.PIPE)
 
     def run(self) -> None:
@@ -199,6 +238,7 @@ class Listener(threading.Thread):
                 return
             time.sleep(5)
             self.address = self._find()
+            self.has_video = _has_video_stream(self.address, self.url)
             if not self.address.get("is_live"):
                 return
 
@@ -211,6 +251,78 @@ class Listener(threading.Thread):
                     self.pieces.get_nowait()
                 except queue.Empty:
                     pass
+
+    def stop(self) -> None:
+        self.stopping = True
+        if self.process and self.process.poll() is None:
+            self.process.kill()
+
+
+def _is_non_black(frame: np.ndarray) -> bool:
+    """Reject completely black/blank frames so the stream always falls back to the mission dashboard."""
+    sample = frame[::16, ::16]
+    return float(sample.mean()) >= 4.0 and int(sample.max()) >= 18
+
+
+class VideoFeed(threading.Thread):
+    """Continuously decodes the source video into 1280x720 RGB24 frames when the source has video."""
+
+    def __init__(self, listener: Listener):
+        super().__init__(daemon=True)
+        self.listener = listener
+        self.stopping = False
+        self.process = None
+        self._lock = threading.Lock()
+        self._frame: np.ndarray | None = None
+        self._frame_ts = 0.0
+
+    def _open(self) -> subprocess.Popen:
+        vf = f"scale={SIZE[0]}:{SIZE[1]}:force_original_aspect_ratio=increase,crop={SIZE[0]}:{SIZE[1]},fps={FPS}"
+        return subprocess.Popen(
+            [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "quiet", "-nostdin",
+             *self.listener._source_args(), "-an", "-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+            stdout=subprocess.PIPE)
+
+    def run(self) -> None:
+        if not self.listener.has_video:
+            return
+        failures = 0
+        while not self.stopping and not self.listener.ended:
+            if not self.listener.has_video:
+                time.sleep(1)
+                continue
+            self.process = self._open()
+            got_frame = False
+            try:
+                while not self.stopping:
+                    raw = self.process.stdout.read(FRAME_BYTES)
+                    if len(raw) != FRAME_BYTES:
+                        break
+                    got_frame = True
+                    frame = np.frombuffer(raw, np.uint8).reshape((SIZE[1], SIZE[0], 3)).copy()
+                    if _is_non_black(frame):
+                        with self._lock:
+                            self._frame = frame
+                            self._frame_ts = time.monotonic()
+            except OSError:
+                pass
+            finally:
+                if self.process and self.process.poll() is None:
+                    self.process.kill()
+                if self.process:
+                    self.process.wait()
+            if self.stopping or self.listener.local:
+                return
+            failures = 0 if got_frame else failures + 1
+            if failures >= 5:
+                return
+            time.sleep(min(3 * failures, 10) if failures else 2)
+
+    def latest(self, max_age: float = VIDEO_FRESH_SECONDS) -> np.ndarray | None:
+        with self._lock:
+            if self._frame is not None and (time.monotonic() - self._frame_ts) <= max_age:
+                return self._frame
+        return None
 
     def stop(self) -> None:
         self.stopping = True
@@ -322,42 +434,60 @@ def groq_comment(wav_bytes: bytes, prompt: str) -> str | None:
         return None
 
 
+def seo_live_title(title: str, topic: str = "SPACE") -> str:
+    """Format an SEO-friendly YouTube live title with high-search keywords up front (<= 100 chars)."""
+    clean = studio.english_only(title, f"{topic} Live Event") or f"{topic} Live Event"
+    clean = re.sub(r"\s+", " ", clean).strip(" -|:")
+    if "|" in clean and re.search(r"\bmalayalam\b", clean, re.I):
+        return clean[:100].rstrip(" -|")
+    base = re.sub(r"\s+\blive\b$", "", clean, flags=re.I).strip(" -|:")
+    suffix = " Live | Malayalam Commentary | @technewtrendml"
+    if len(base) + len(suffix) <= 100:
+        return f"{base}{suffix}"
+    short_suffix = " Live | Malayalam Commentary"
+    return f"{base[:100 - len(short_suffix)].rstrip(' -|')}{short_suffix}"
+
+
+def banner_title(title: str, topic: str = "SPACE") -> str:
+    """Short, bold on-screen English banner headline derived from the SEO live title."""
+    primary = (title or "").split("|", 1)[0]
+    clean = studio.english_only(primary, f"LIVE {topic} COVERAGE") or f"LIVE {topic} COVERAGE"
+    clean = re.sub(r"\s+\blive\b$", "", clean, flags=re.I).strip(" -|:")
+    return clean or f"LIVE {topic} COVERAGE"
+
+
 class Producer(threading.Thread):
-    """Turns what was heard into finished parts: voice, mouth, clean studio strip, and Telegram milestone alerts."""
+    """Turns what was heard into finished parts: Malayalam voice, optional subtitles, and Telegram alerts."""
 
     def __init__(self, listener: Listener, topic: str, source: str, title: str = "", notify: bool = False):
         super().__init__(daemon=True)
         self.listener, self.topic, self.source, self.notify = listener, topic, source, notify
         self.writer, self.voice, self.painter = Writer(live=True), Voice(), TextPainter()
-        self.headline = studio.english_only(title, f"LIVE {topic} COVERAGE") or f"LIVE {topic} COVERAGE"
+        self.seo_title = seo_live_title(title, topic)
+        self.headline = banner_title(title, topic)
         self.told, self.facts, self.milestones = [], {}, set()
         self.parts, self.finished = queue.Queue(maxsize=3), False
-        self.idle_strip = self.strip(IDLE_TEXT)
 
-    def strip(self, text: str) -> np.ndarray:
-        """Clean studio lower banner: no Malayalam subtitles/cards (English-only if SHOW_SUBTITLES=true)."""
-        strip = studio._wide_strip(self.painter, self.headline, self.source, "LIVE", (150, 10, 26))
+    def subtitle_overlay(self, text: str) -> Image.Image | None:
+        """Optional subtitle bar: strictly disabled (None) when SHOW_SUBTITLES=false."""
         caption = studio.subtitle_text(text)
-        if caption:
-            layer = caption_layer(self.painter, caption, studio.WHITE, studio.WIDE_TEXT, strip.size)
-            whole = Image.alpha_composite(strip.convert("RGBA"), layer).convert("RGB")
-        else:
-            whole = strip
-        return np.array(whole.resize((SIZE[0], SIZE[1] - STRIP_TOP), Image.Resampling.LANCZOS))
-
-    def board(self):
-        """Clean frame rule: never render floating Malayalam text cards over the live studio."""
-        return None
+        if not caption:
+            return None
+        bar_size = (SIZE[0], 96)
+        bar = Image.new("RGBA", bar_size, (5, 10, 24, 195))
+        layer = caption_layer(self.painter, caption, studio.WHITE, (40, 12, SIZE[0] - 40, 84), bar_size)
+        return Image.alpha_composite(bar, layer)
 
     def make_part(self, text: str, display_text: str = "") -> dict:
         voice = self.voice.speak(text)
         captions = split_captions(self.painter, display_text or text, studio.WIDE_TEXT)
         frames = int(np.ceil(len(voice) / SAMPLE_RATE * FPS))
-        levels = (mouth_openness(voice, SAMPLE_RATE, FPS, frames) * (LEVELS - 1)).round().astype(int)
-        return {"voice": voice, "frames": frames, "levels": levels, "board": self.board(),
-                "starts": [round(t * FPS) for t in caption_times(
-                    captions, voice, spoken_pieces(captions, text))],
-                "strips": [self.strip(caption) for caption in captions]}
+        return {
+            "voice": voice,
+            "frames": frames,
+            "starts": [round(t * FPS) for t in caption_times(captions, voice, spoken_pieces(captions, text))],
+            "overlays": [self.subtitle_overlay(caption) for caption in captions],
+        }
 
     def _notify_milestones(self, heard: str) -> None:
         for milestone in detect_milestones(heard, self.milestones):
@@ -426,92 +556,315 @@ class Producer(threading.Thread):
             print(f"  This part could not be spoken: {error}")
 
 
-# ---------------------------------------------------------------- pictures
+# ---------------------------------------------------------------- clean no-avatar visuals
 
-def press_pictures() -> list[Path]:
-    return sorted(p for p in PRESS_FOLDER.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"))
-
-
-def _fit_picture(path: Path) -> np.ndarray:
-    """A whole picture cleanly centered in the studio media screen."""
-    size = (MEDIA[2] - MEDIA[0], MEDIA[3] - MEDIA[1])
-    picture = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
-    back = ImageOps.fit(picture, size).filter(ImageFilter.GaussianBlur(24))
-    back = Image.blend(back, Image.new("RGB", size, (5, 14, 34)), 0.45)
-    front = ImageOps.contain(picture, (size[0] - 16, size[1] - 16), Image.Resampling.LANCZOS)
-    back.paste(front, ((size[0] - front.width) // 2, (size[1] - front.height) // 2))
-    return np.array(back)
+def _ui_font(size: int) -> ImageFont.FreeTypeFont:
+    ensure_font("NotoSans")
+    return ImageFont.truetype(str(FONT_DIR / "NotoSans-Bold.ttf"), size)
 
 
-def screen_pictures(video: Path, total: int):
-    """Footage and press pictures in turn, for ever. New pictures are noticed while on air."""
-    size, steps = (MEDIA[2] - MEDIA[0], MEDIA[3] - MEDIA[1]), PICTURE_SECONDS * FPS
-    reader, position = studio._frames(video, size), 0
-    for turn in itertools.count():
-        for _ in range(steps):
-            if position == total:
-                reader.close()
-                reader, position = studio._frames(video, size), 0
-            position += 1
-            yield next(reader)
-        pictures = press_pictures()
-        if pictures:
-            try:
-                still = _fit_picture(pictures[turn % len(pictures)])
-            except OSError as error:  # half copied or broken
-                print(f"  A press picture could not be read: {type(error).__name__}")
-                continue
-            for _ in range(steps):
-                yield still
+def _fit_text(draw: ImageDraw.ImageDraw, text: str, max_width: int, start_size: int, min_size: int = 24):
+    for size in range(start_size, min_size - 1, -2):
+        font = _ui_font(size)
+        bbox = draw.textbbox((0, 0), text, font=font)
+        if (bbox[2] - bbox[0]) <= max_width:
+            return font, bbox[2] - bbox[0], bbox[3] - bbox[1]
+    font = _ui_font(min_size)
+    bbox = draw.textbbox((0, 0), text, font=font)
+    return font, bbox[2] - bbox[0], bbox[3] - bbox[1]
 
 
-def prepare_footage(topic: str, subject: str = "") -> tuple[Path, int]:
-    category, default_subject, broll = TOPICS[topic]
-    folder = WORK_DIR / "live_video"
-    folder.mkdir(parents=True, exist_ok=True)
-    clips = _story_clips({"category": category, "subject": subject or default_subject, "broll": broll},
-                         0, folder, set())
-    credits = [clip["credit"] for clip in clips if clip.get("credit")]
-    if credits:
-        print("  Add these credits to the description of the live video:")
-        print("\n".join(f"    {credit}" for credit in credits))
-    plan = [(clip["path"], 0, PICTURE_SECONDS * FPS) for clip in clips]
-    size = (MEDIA[2] - MEDIA[0], MEDIA[3] - MEDIA[1])
-    return studio._screen_video(plan, size, PICTURE_SECONDS, "live"), len(plan) * PICTURE_SECONDS * FPS
+def _blend_band(frame: np.ndarray, y0: int, y1: int, rgb: np.ndarray, alpha: np.ndarray) -> None:
+    """Fast in-place alpha composite of a pre-rendered RGBA strip onto a 720p RGB frame."""
+    region = frame[y0:y1]
+    inv = 255 - alpha
+    region[:] = ((region.astype(np.uint16) * inv + rgb.astype(np.uint16) * alpha) // 255).astype(np.uint8)
+
+
+def _split_rgba(img: Image.Image) -> tuple[np.ndarray, np.ndarray]:
+    arr = np.array(img.convert("RGBA"), np.uint8)
+    return arr[:, :, :3], arr[:, :, 3:4]
 
 
 class Stage:
-    """Draws one frame. Only the moving parts are redrawn."""
+    """No-avatar broadcast stage: real source video + minimal overlay, or animated space mission dashboard."""
 
-    def __init__(self, producer: Producer, topic: str, video: Path, total: int):
-        closed, opened = studio._anchor(studio.CLOSED_FILE), studio._anchor(studio.OPEN_FILE)
-        painter = TextPainter()
-        tile = studio._topic_tile(painter, 0, TOPICS[topic][0])
-        base = studio._wide_base(painter, studio._wide_background(closed), closed, tile, "LIVE")
-        base = base.resize(SIZE, Image.Resampling.LANCZOS)
-        mask, half = _face_mask(), ((MOUTH_BOX[2] - MOUTH_BOX[0]) // 2, (MOUTH_BOX[3] - MOUTH_BOX[1]) // 2)
-        mouths = [_on_face(closed, shape, mask).resize(half, Image.Resampling.LANCZOS)
-                  for shape in mouth_shapes(closed, opened)]
-        self.panels = []
-        for mouth in mouths:
-            panel = base.crop((0, 0, *PANEL))
-            panel.paste(mouth, MOUTH_SPOT)
-            self.panels.append(panel)
-        self.frame = np.array(base)
-        self.screen = screen_pictures(video, total)
-        self.idle, self.board = producer.idle_strip, None
+    WAVE_BARS = 48
 
-    def draw(self, number: int, level: int, strip: np.ndarray | None) -> np.ndarray:
-        scale = studio._breath(number / FPS, 45.0, studio.WIDE_ZOOM)
-        self.frame[:, :PANEL[0]] = np.asarray(studio._zoom(
-            self.panels[level], scale, PANEL, Image.Resampling.BILINEAR))
-        left, top, right, low = MEDIA
-        self.frame[top:low, left:right] = next(self.screen)
-        if self.board:
-            color, keep = self.board
-            plate = self.frame[top:low, left:left + BOARD_WIDTH]
-            plate[:] = plate.astype(np.uint16) * keep // 255 + color
-        self.frame[STRIP_TOP:] = self.idle if strip is None else strip
+    def __init__(self, producer: Producer, topic: str, video_feed: VideoFeed | None = None):
+        self.producer = producer
+        self.topic = topic
+        self.video_feed = video_feed
+        self.headline = producer.headline or "SPACEX STARSHIP FLIGHT 16"
+        self.source_label = studio.english_only(producer.source, topic) or topic
+        self.dash_base = self._build_dashboard_base()
+        self.video_top_rgb, self.video_top_alpha = _split_rgba(self._build_video_top_overlay())
+        self.bars = np.full(self.WAVE_BARS, 0.08, np.float32)
+        self.mini_bars = np.full(8, 0.12, np.float32)
+        self._last_sec = -1
+        self._clock_rgb = None
+        self._clock_alpha = None
+        self._clock_box = (SIZE[0] - 240, 26, SIZE[0] - 32, 68)
+        self.frame = self.dash_base.copy()
+        self._mode_announced = ""
+
+    def _build_dashboard_base(self) -> np.ndarray:
+        w, h = SIZE
+        # Deep space dark navy gradient (#050A18 -> #0A1834 -> #050814)
+        y = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+        x = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
+        glow = np.exp(-((x - 0.5) ** 2 / 0.18 + (y - 0.34) ** 2 / 0.14))
+        r = np.clip(5 + 10 * glow + 4 * (1 - y), 0, 255)
+        g = np.clip(10 + 34 * glow + 10 * (1 - y), 0, 255)
+        b = np.clip(24 + 68 * glow + 22 * (1 - y), 0, 255)
+        bg = np.stack([r, g, b], axis=2).astype(np.uint8)
+
+        img = Image.fromarray(bg).convert("RGBA")
+        draw = ImageDraw.Draw(img)
+
+        # Subtle mission-control grid lines
+        for gx in range(80, w, 80):
+            draw.line([(gx, 0), (gx, h)], fill=(45, 95, 165, 22), width=1)
+        for gy in range(80, h, 80):
+            draw.line([(0, gy), (w, gy)], fill=(45, 95, 165, 22), width=1)
+
+        # Crisp deterministic starfield
+        rng = np.random.default_rng(16)
+        xs = rng.integers(12, w - 12, size=110)
+        ys = rng.integers(12, h - 12, size=110)
+        br = rng.integers(110, 240, size=110)
+        sz = rng.choice([1, 1, 1, 2], size=110)
+        for sx, sy, sb, s in zip(xs, ys, br, sz):
+            color = (int(sb * 0.85), int(sb * 0.92), int(sb), 170)
+            draw.ellipse((int(sx), int(sy), int(sx + s), int(sy + s)), fill=color)
+
+        # Orbital trajectory arcs in upper sky
+        draw.arc((-140, 120, w + 140, h + 380), start=200, end=340, fill=(56, 189, 248, 70), width=2)
+        draw.arc((-40, 175, w + 40, h + 460), start=205, end=335, fill=(99, 102, 241, 55), width=2)
+
+        # Top translucent header bar
+        draw.rectangle((0, 0, w, 92), fill=(5, 10, 24, 195))
+        draw.line([(0, 92), (w, 92)], fill=(56, 189, 248, 95), width=2)
+
+        # Top-left LIVE pill (dot animated live each frame)
+        draw.rounded_rectangle((32, 24, 152, 68), radius=22, fill=(196, 22, 38, 245))
+        f_live = _ui_font(22)
+        draw.text((68, 32), "LIVE", font=f_live, fill=(255, 255, 255, 255))
+
+        # Top-left mission tag next to LIVE
+        f_sub = _ui_font(19)
+        draw.text((172, 34), "MALAYALAM LIVE COMMENTARY  |  MISSION CONTROL", font=f_sub, fill=(186, 214, 245, 235))
+
+        # Top-right @technewtrendml pill (left of clock area)
+        f_handle = _ui_font(20)
+        handle = "@technewtrendml"
+        hb = draw.textbbox((0, 0), handle, font=f_handle)
+        hw = hb[2] - hb[0]
+        hx1 = w - 256
+        hx0 = hx1 - hw - 36
+        draw.rounded_rectangle((hx0, 24, hx1, 68), radius=22, fill=(15, 32, 62, 235),
+                               outline=(56, 189, 248, 130), width=2)
+        draw.text((hx0 + 18, 33), handle, font=f_handle, fill=(224, 242, 254, 255))
+
+        # Center Hero Title (e.g., SPACEX STARSHIP FLIGHT 16)
+        title_font, tw, _ = _fit_text(draw, self.headline.upper(), w - 160, 62, 32)
+        tb = draw.textbbox((0, 0), self.headline.upper(), font=title_font)
+        tx = (w - tw) // 2
+        ty = 166
+        title_bottom = ty + tb[3]
+        draw.text((tx + 2, ty + 3), self.headline.upper(), font=title_font, fill=(0, 0, 0, 175))
+        draw.text((tx, ty), self.headline.upper(), font=title_font, fill=(248, 250, 252, 255))
+
+        # Accent divider bar under title
+        draw.rounded_rectangle((w // 2 - 140, title_bottom + 20, w // 2 + 140, title_bottom + 25),
+                               radius=3, fill=(56, 189, 248, 230))
+
+        # Source + audio commentary metadata pill
+        meta = f"SOURCE: {self.source_label.upper()}   •   REAL-TIME AUDIO TELEMETRY"
+        f_meta, mw, _ = _fit_text(draw, meta, w - 200, 22, 16)
+        mx = (w - mw) // 2
+        my = title_bottom + 46
+        draw.rounded_rectangle((mx - 24, my - 8, mx + mw + 24, my + 34), radius=18,
+                               fill=(12, 25, 50, 200), outline=(56, 189, 248, 90), width=1)
+        draw.text((mx, my), meta, font=f_meta, fill=(147, 197, 253, 255))
+
+        # Waveform glass telemetry panel
+        panel = (104, 392, w - 104, 608)
+        draw.rounded_rectangle(panel, radius=18, fill=(8, 17, 36, 210),
+                               outline=(56, 189, 248, 115), width=2)
+        f_panel = _ui_font(16)
+        draw.text((130, 410), "LIVE MALAYALAM VOICE WAVEFORM", font=f_panel, fill=(125, 211, 252, 220))
+        draw.text((w - 318, 410), "CHIRP 3 HD  •  44.1 kHz", font=f_panel, fill=(148, 163, 184, 210))
+        # Center baseline inside waveform panel
+        draw.line([(132, 512), (w - 132, 512)], fill=(56, 189, 248, 65), width=1)
+
+        # Bottom mission status footer
+        draw.rectangle((0, h - 66, w, h), fill=(5, 10, 24, 215))
+        draw.line([(0, h - 66), (w, h - 66)], fill=(56, 189, 248, 70), width=1)
+        f_foot = _ui_font(18)
+        draw.text((36, h - 46), f"CHANNEL: @technewtrendml   •   TOPIC: {self.topic}",
+                  font=f_foot, fill=(186, 214, 245, 230))
+        right_foot = "YOUTUBE LIVE  •  NO SUBTITLE CLUTTER"
+        rfb = draw.textbbox((0, 0), right_foot, font=f_foot)
+        draw.text((w - (rfb[2] - rfb[0]) - 36, h - 46), right_foot, font=f_foot, fill=(125, 211, 252, 220))
+
+        return np.array(img.convert("RGB"), np.uint8)
+
+    def _build_video_top_overlay(self) -> Image.Image:
+        """Minimal translucent top bar overlaid cleanly onto real live source video."""
+        w, bar_h = SIZE[0], 96
+        img = Image.new("RGBA", (w, bar_h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        # Soft top vignette gradient so pills remain legible over bright launch plumes
+        for row in range(bar_h):
+            alpha = int(185 * (1.0 - row / bar_h) ** 1.35)
+            draw.line([(0, row), (w, row)], fill=(4, 9, 20, alpha))
+
+        # Top-left red LIVE pill
+        draw.rounded_rectangle((28, 20, 144, 62), radius=21, fill=(204, 20, 36, 240))
+        draw.text((64, 27), "LIVE", font=_ui_font(21), fill=(255, 255, 255, 255))
+
+        # Compact title + source pill beside LIVE
+        tag_text = f"{self.headline.upper()}  •  {self.source_label.upper()}"
+        f_tag, tw, _ = _fit_text(draw, tag_text, w - 490, 20, 15)
+        draw.rounded_rectangle((158, 20, 186 + tw + 14, 62), radius=21,
+                               fill=(6, 13, 28, 190), outline=(148, 163, 184, 95), width=1)
+        draw.text((174, 29), tag_text, font=f_tag, fill=(241, 245, 249, 255))
+
+        # Top-right @technewtrendml pill (leaves space on right for mini voice meter)
+        handle = "@technewtrendml"
+        f_handle = _ui_font(19)
+        hb = draw.textbbox((0, 0), handle, font=f_handle)
+        hw = hb[2] - hb[0]
+        hx1 = w - 28
+        hx0 = hx1 - hw - 102
+        draw.rounded_rectangle((hx0, 20, hx1, 62), radius=21,
+                               fill=(6, 13, 28, 205), outline=(56, 189, 248, 150), width=2)
+        draw.text((hx0 + 18, 29), handle, font=f_handle, fill=(224, 242, 254, 255))
+        return img
+
+    def _render_clock(self, seconds: int) -> None:
+        if seconds == self._last_sec:
+            return
+        self._last_sec = seconds
+        hrs, rem = divmod(seconds, 3600)
+        mins, secs = divmod(rem, 60)
+        label = f"T+ {hrs:02d}:{mins:02d}:{secs:02d}"
+        x0, y0, x1, y1 = self._clock_box
+        img = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle((0, 0, x1 - x0 - 1, y1 - y0 - 1), radius=19,
+                               fill=(15, 28, 54, 235), outline=(56, 189, 248, 120), width=1)
+        f_clk = _ui_font(20)
+        tb = draw.textbbox((0, 0), label, font=f_clk)
+        tx = ((x1 - x0) - (tb[2] - tb[0])) // 2
+        draw.text((tx, 8), label, font=f_clk, fill=(248, 250, 252, 255))
+        self._clock_rgb, self._clock_alpha = _split_rgba(img)
+
+    def _update_waveform(self, number: int, audio: np.ndarray, speaking: bool) -> None:
+        t = number / FPS
+        if len(audio) >= self.WAVE_BARS:
+            chunks = np.array_split(np.abs(audio), self.WAVE_BARS)
+            energies = np.array([float(np.sqrt(np.mean(c * c))) for c in chunks], np.float32)
+            # Boost speech dynamics while keeping a graceful ambient telemetry ripple when idle
+            gain = 4.6 if speaking else 2.2
+            target = np.clip(energies * gain, 0.0, 1.0)
+        else:
+            target = np.zeros(self.WAVE_BARS, np.float32)
+        idx = np.linspace(0.0, 1.0, self.WAVE_BARS, dtype=np.float32)
+        envelope = 0.35 + 0.65 * np.sin(idx * np.pi)
+        ambient = (0.10 + 0.08 * np.sin(t * 3.4 + idx * 9.5) * np.cos(t * 1.7 - idx * 4.2)) * envelope
+        target = np.maximum(target * envelope, np.clip(ambient, 0.06, 0.28))
+        # Fast attack, smooth decay for crisp broadcast feel
+        self.bars = np.where(target > self.bars, self.bars * 0.45 + target * 0.55,
+                             self.bars * 0.80 + target * 0.20)
+        # 8-bar mini voice meter for real-video overlay
+        mini_target = self.bars.reshape(8, self.WAVE_BARS // 8).mean(axis=1)
+        self.mini_bars = np.where(mini_target > self.mini_bars, self.mini_bars * 0.4 + mini_target * 0.6,
+                                  self.mini_bars * 0.78 + mini_target * 0.22)
+
+    def _draw_live_dot(self, frame: np.ndarray, cx: int, cy: int, number: int) -> None:
+        pulse = 0.55 + 0.45 * math.sin(number / FPS * 5.0)
+        r = 6
+        val = int(175 + 80 * pulse)
+        yy, xx = np.ogrid[-r:r + 1, -r:r + 1]
+        mask = xx * xx + yy * yy <= r * r
+        patch = frame[cy - r:cy + r + 1, cx - r:cx + r + 1]
+        patch[mask] = (255, val, val)
+
+    def _draw_dashboard(self, number: int, speaking: bool) -> np.ndarray:
+        frame = self.dash_base.copy()
+        t = number / FPS
+
+        # Animated pulsing LIVE dot
+        self._draw_live_dot(frame, 50, 46, number)
+
+        # Moving orbital marker gliding across the upper arc
+        angle = math.radians(205 + ((t * 9.0) % 130.0))
+        ox = int(SIZE[0] / 2 + (SIZE[0] / 2 + 120) * math.cos(angle))
+        oy = int(SIZE[1] / 2 + 250 + (SIZE[1] / 2 + 130) * math.sin(angle))
+        if 96 < oy < 385 and 16 < ox < SIZE[0] - 16:
+            frame[oy - 3:oy + 4, ox - 3:ox + 4] = (125, 211, 252)
+            frame[oy - 1:oy + 2, ox - 1:ox + 2] = (255, 255, 255)
+
+        # Elapsed timer pill in top-right
+        self._render_clock(number // FPS)
+        x0, y0, x1, y1 = self._clock_box
+        _blend_band(frame[:, x0:x1], y0, y1, self._clock_rgb, self._clock_alpha)
+
+        # 48-bar real-time glowing audio waveform inside the center telemetry card
+        left, right = 136, SIZE[0] - 136
+        center_y, max_half = 512, 72
+        step = (right - left) / self.WAVE_BARS
+        bar_w = max(8, int(step * 0.62))
+        for i, amp in enumerate(self.bars):
+            bx0 = int(left + i * step)
+            bx1 = bx0 + bar_w
+            half_h = max(4, int(amp * max_half))
+            if speaking:
+                color = (int(56 + 165 * amp), int(189 + 62 * amp), 255)
+            else:
+                color = (int(42 + 65 * amp), int(125 + 85 * amp), int(210 + 45 * amp))
+            frame[center_y - half_h:center_y + half_h, bx0:bx1] = color
+            # Bright cap highlights
+            frame[center_y - half_h:center_y - half_h + 2, bx0:bx1] = (224, 242, 254)
+            frame[center_y + half_h - 2:center_y + half_h, bx0:bx1] = (224, 242, 254)
+
+        return frame
+
+    def _draw_video_with_overlay(self, source_frame: np.ndarray, number: int, speaking: bool) -> np.ndarray:
+        frame = source_frame.copy()
+        _blend_band(frame, 0, 96, self.video_top_rgb, self.video_top_alpha)
+        # Pulsing LIVE dot inside top-left red pill
+        self._draw_live_dot(frame, 46, 41, number)
+        # Compact 8-bar live voice equalizer inside top-right @technewtrendml pill
+        base_x = SIZE[0] - 96
+        base_y = 51
+        for i, amp in enumerate(self.mini_bars):
+            bh = max(3, int(amp * 22))
+            bx = base_x + i * 7
+            color = (125, 240, 255) if speaking else (100, 175, 230)
+            frame[base_y - bh:base_y, bx:bx + 4] = color
+        return frame
+
+    def draw(self, number: int, audio: np.ndarray, speaking: bool,
+             overlay: Image.Image | None = None) -> np.ndarray:
+        self._update_waveform(number, audio, speaking)
+        live_video = self.video_feed.latest() if self.video_feed else None
+        if live_video is not None:
+            mode = "video"
+            frame = self._draw_video_with_overlay(live_video, number, speaking)
+        else:
+            mode = "dashboard"
+            frame = self._draw_dashboard(number, speaking)
+        if mode != self._mode_announced:
+            self._mode_announced = mode
+            print(f"  Visual mode: {'source video + overlay' if mode == 'video' else 'animated mission dashboard'}")
+        if overlay is not None:
+            rgb, alpha = _split_rgba(overlay)
+            h = rgb.shape[0]
+            _blend_band(frame, SIZE[1] - h, SIZE[1], rgb, alpha)
+        self.frame = frame
         return self.frame
 
 
@@ -529,6 +882,7 @@ class Sender:
         server.settimeout(30)
         output = (["-f", "flv", "-flvflags", "no_duration_filesize"] if self.target.startswith("rtmp")
                   else ["-movflags", "+faststart", "-y"])
+        gop = str(FPS * 2)
         command = [
             imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
             "-thread_queue_size", "64", "-f", "rawvideo", "-pix_fmt", "rgb24",
@@ -538,8 +892,8 @@ class Sender:
             "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
             "-c:v", "libx264", "-preset", "veryfast", "-threads", "0", "-b:v", "3000k",
-            "-maxrate", "3000k", "-bufsize", "6000k", "-g", str(FPS * 2), "-c:a", "aac",
-            "-b:a", "128k", *output, self.target]
+            "-maxrate", "3000k", "-bufsize", "6000k", "-g", gop, "-keyint_min", gop,
+            "-sc_threshold", "0", "-c:a", "aac", "-b:a", "128k", *output, self.target]
         with self.log.open("wb") as errors:
             self.encoder = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=errors)
         self.sound = queue.Queue(maxsize=FPS * 20)
@@ -597,31 +951,33 @@ def broadcast(producer: Producer, stage: Stage, sender: Sender, seconds: float) 
     part, offset, level = None, 0, BED_LEVEL
     sender.start()
     begin, number, late = time.monotonic(), 0, 0
+    frame = stage.frame
     while not seconds or number < seconds * FPS:
         if part is None:
             try:
                 part, offset = producer.parts.get_nowait(), 0
-                stage.board = part["board"]
             except queue.Empty:
                 if producer.finished:
                     break
-        strip, mouth, voice = None, 0, np.zeros(block, np.float32)
+        overlay, speaking, voice = None, False, np.zeros(block, np.float32)
         if part:
+            speaking = True
             caption = max(0, int(np.searchsorted(part["starts"], offset, side="right")) - 1)
-            strip, mouth = part["strips"][caption], part["levels"][offset]
+            overlay = part["overlays"][caption]
             piece = part["voice"][offset * block:(offset + 1) * block]
             voice[:len(piece)] = piece
             offset += 1
             if offset == part["frames"]:
                 part = None
-        wanted = DUCKED_LEVEL if strip is not None else BED_LEVEL
+        wanted = DUCKED_LEVEL if speaking else BED_LEVEL
         level += (wanted - level) * 0.1
         bed = music[np.arange(number * block, (number + 1) * block) % len(music)] * level
         mix = np.clip(bed + voice[:, None], -0.97, 0.97)
+        audio_mono = voice if speaking else mix.mean(axis=1)
         # A slow moment is caught up with repeated pictures, so sound and picture stay together.
         behind = time.monotonic() - begin - number / FPS
         if behind < 0.5 or number % 10 == 0:
-            frame = stage.draw(number, mouth, strip)
+            frame = stage.draw(number, audio_mono, speaking, overlay)
         else:
             late += 1
         sender.send(frame, (mix * 32767).astype("<i2").tobytes())
@@ -642,38 +998,40 @@ def stream_target(value: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Live Malayalam commentary in the news studio")
-    parser.add_argument("--url", required=True, help="live stream, or a local sound file for a test")
+    parser = argparse.ArgumentParser(description="Live Malayalam commentary — clean no-avatar broadcast")
+    parser.add_argument("--url", required=True, help="live stream, or a local sound/video file for a test")
     parser.add_argument("--rtmp", default="", help="YouTube stream key (or YOUTUBE_STREAM_KEY in .env)")
     parser.add_argument("--topic", type=str.upper, choices=list(TOPICS), default="MOBILE")
     parser.add_argument("--source", default="", help="name shown as the source, for example SpaceX")
     parser.add_argument("--title", default="", help="short English live banner title, e.g. SPACEX STARSHIP FLIGHT 16")
-    parser.add_argument("--subject", default="", help="verified media subject, e.g. SpaceX Starship")
+    parser.add_argument("--subject", default="", help="unused legacy flag kept for workflow compatibility")
     parser.add_argument("--every", type=int, default=LISTEN_SECONDS, help="seconds between comments (10-300)")
     parser.add_argument("--minutes", type=float, default=0, help="stop after this time")
     parser.add_argument("--no-wait", action="store_true", help="fail immediately if a scheduled stream is not live yet")
     parser.add_argument("--test", action="store_true", help="write a file, do not go on air")
     options = parser.parse_args()
-    listener = None
+    listener, video_feed = None, None
     try:
         key = "" if options.test else options.rtmp or setting("YOUTUBE_STREAM_KEY", False)
         if not options.test and not key:
             raise PipelineError("The stream key is missing. Add YOUTUBE_STREAM_KEY to .env, or use --test")
         target = str(TEST_FILE) if options.test else stream_target(key)
-        PRESS_FOLDER.mkdir(exist_ok=True)
         OUTPUT_DIR.mkdir(exist_ok=True)
         WORK_DIR.mkdir(exist_ok=True)
         print("1/3 Opening the event")
         listener = Listener(options.url, min(300, max(10, options.every)), wait_live=not options.no_wait)
         source = (options.source or listener.name_shown)[:40]
-        print("2/3 Preparing the studio")
-        video, total = prepare_footage(options.topic, options.subject)
+        print(f"2/3 Preparing clean no-avatar stage ({'video + overlay' if listener.has_video else 'animated mission dashboard'})")
         producer = Producer(listener, options.topic, source, title=options.title, notify=not options.test)
-        stage, sender = Stage(producer, options.topic, video, total), Sender(target)
+        print(f"  SEO Title: {producer.seo_title}")
+        video_feed = VideoFeed(listener) if listener.has_video else None
+        stage, sender = Stage(producer, options.topic, video_feed), Sender(target)
         print(f"3/3 {'Recording a test' if options.test else 'ON AIR'}, Ctrl+C ends it")
         if not options.test and telegram.connected():
-            telegram.send(f"🔴 LIVE STARTED: {producer.headline}\nSource: {source}\nStream: {options.url}")
+            telegram.send(f"🔴 LIVE STARTED: {producer.seo_title}\nSource: {source}\nStream: {options.url}")
         listener.start()
+        if video_feed:
+            video_feed.start()
         producer.start()
         try:
             broadcast(producer, stage, sender, options.minutes * 60)
@@ -684,7 +1042,7 @@ def main() -> int:
                 sender.stop()
         if not options.test and telegram.connected():
             done = ", ".join(sorted(producer.milestones)) or "none detected"
-            telegram.send(f"✅ LIVE ENDED: {producer.headline}\nMilestones: {done}")
+            telegram.send(f"✅ LIVE ENDED: {producer.seo_title}\nMilestones: {done}")
         if options.test:
             print(f"Test: {TEST_FILE}")
     except PipelineError as error:
@@ -693,6 +1051,8 @@ def main() -> int:
             telegram.send(telegram.failure_message("live_watchalong", str(error)))
         return 1
     finally:
+        if video_feed:
+            video_feed.stop()
         if listener:
             listener.stop()
     return 0

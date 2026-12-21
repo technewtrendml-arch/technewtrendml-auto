@@ -1,19 +1,19 @@
 name: Live watchalong
 
 # 100% hands-free real-time AI Malayalam live commentary for launch events (no mic/OBS needed).
-# - Scheduled once on Dec 21, 2026 at 16:55 UTC (7:55 PM Qatar / 10:25 PM IST) to send a
-#   Telegram reminder once YouTube's 24-hour Live Streaming unlock completes.
-# - Trigger via Run workflow once YOUTUBE_STREAM_KEY is saved in GitHub Repository Secrets
-#   ahead of the ~10:32 PM Qatar / 1:02 AM IST Starship Flight 16 Ship Landing live stream.
+# - Uses non-YouTube source URLs (SpaceX X broadcast https://x.com/i/broadcasts/... or
+#   https://x.com/SpaceX, Twitch, or direct HLS .m3u8/audio streams) because YouTube blocks
+#   unauthenticated yt-dlp requests from GitHub Actions datacenter IPs.
+# - Trigger via Run workflow ahead of tonight's SpaceX Starship Flight 16 launch (~12:00 AM Qatar).
 on:
   schedule:
     - cron: "55 16 21 12 *" # Dec 21 16:55 UTC (7:55 PM Qatar / 10:25 PM IST) — Live unlock reminder
   workflow_dispatch:
     inputs:
       url:
-        description: Source livestream URL
+        description: Non-YouTube source livestream URL (SpaceX X broadcast, Twitch, or direct HLS .m3u8)
         type: string
-        default: "https://www.youtube.com/watch?v=Bl1tKGZzPvk"
+        default: "https://x.com/SpaceX"
       topic:
         description: Broadcast topic
         type: choice
@@ -24,9 +24,9 @@ on:
         type: string
         default: "SpaceX"
       title:
-        description: English lower-banner title
+        description: SEO-friendly YouTube live title (English event name + Live + Malayalam Commentary)
         type: string
-        default: "SPACEX STARSHIP FLIGHT 16 SHIP LANDING"
+        default: "SpaceX Starship Flight 16 Live | Malayalam Commentary | Watch Along"
       every:
         description: Commentary interval in seconds (10-300)
         type: string
@@ -104,10 +104,10 @@ jobs:
         run: pip install -r requirements.txt
       - name: Run live commentary
         run: |
-          URL="${{ inputs.url || 'https://www.youtube.com/watch?v=Bl1tKGZzPvk' }}"
+          URL="${{ inputs.url || 'https://x.com/SpaceX' }}"
           TOPIC="${{ inputs.topic || 'SPACE' }}"
           SOURCE="${{ inputs.source || 'SpaceX' }}"
-          TITLE="${{ inputs.title || 'SPACEX STARSHIP FLIGHT 16 SHIP LANDING' }}"
+          TITLE="${{ inputs.title || 'SpaceX Starship Flight 16 Live | Malayalam Commentary | Watch Along' }}"
           EVERY="${{ inputs.every || '20' }}"
           MINUTES="${{ inputs.minutes || '105' }}"
           TEST_MODE="${{ inputs.test || false }}"
