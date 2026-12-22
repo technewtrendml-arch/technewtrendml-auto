@@ -619,5 +619,14 @@
     "platform": "youtube_short",
     "media_id": "qlMMRnEIo-0",
     "posted_at": "2026-12-22T14:42:43+00:00"
+  },
+  {
+    "url": "securityweek.com/openais-new-gpt-6-2-cyber-finds-and-patches-flaws-without-source-code",
+    "title": "OpenAI’s New GPT-6.2 Cyber Finds and Patches Flaws Without Source Code",
+    "normalized_title": "2 6 code cyber finds flaws gpt openai patches s source without",
+    "source": "SecurityWeek",
+    "platform": "youtube",
+    "media_id": "TLFeRSU4A_o",
+    "posted_at": "2026-12-22T15:04:08+00:00"
   }
 ]
