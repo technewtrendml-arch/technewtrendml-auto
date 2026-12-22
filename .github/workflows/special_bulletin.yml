@@ -51,6 +51,14 @@ jobs:
         with:
           path: fonts
           key: fonts-${{ hashFiles('captions.py') }}
+      - name: Restore latest live deals cache from breaking radar
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            radar_breaking_state.json
+            deals_ticker.json
+          key: deals-read-${{ github.run_id }}
+          restore-keys: breaking-radar-
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Render Special Bulletin

@@ -38,9 +38,9 @@ on:
         type: string
         default: "20"
       minutes:
-        description: Maximum broadcast length in minutes
+        description: Maximum broadcast length in minutes (up to 345 for continuous 6-hour coverage)
         type: string
-        default: "105"
+        default: "340"
       test:
         description: Dry-run test only (record MP4 artifact instead of streaming live)
         type: boolean
@@ -79,7 +79,7 @@ jobs:
   live:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 355
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -106,6 +106,14 @@ jobs:
         with:
           path: fonts
           key: fonts-${{ hashFiles('captions.py') }}
+      - name: Restore latest live deals cache from breaking radar
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            radar_breaking_state.json
+            deals_ticker.json
+          key: deals-read-${{ github.run_id }}
+          restore-keys: breaking-radar-
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Run live commentary
@@ -116,7 +124,7 @@ jobs:
           TITLE="${{ inputs.title || 'SpaceX Starship Flight 16 LIVE | Coast Phase & Re-entry Update | Malayalam Commentary' }}"
           OPENING="${{ inputs.opening }}"
           EVERY="${{ inputs.every || '20' }}"
-          MINUTES="${{ inputs.minutes || '105' }}"
+          MINUTES="${{ inputs.minutes || '340' }}"
           TEST_MODE="${{ inputs.test || false }}"
           if [ "$TEST_MODE" != "true" ] && [ -z "$YOUTUBE_STREAM_KEY" ]; then
             python -c "import telegram_notify as t; t.connected() and t.send('⚠️ Live Watchalong ready for SpaceX Starship Flight 16, but YOUTUBE_STREAM_KEY is not set in GitHub Secrets yet. Add YOUTUBE_STREAM_KEY and tap Run workflow on Live watchalong to go live.')"

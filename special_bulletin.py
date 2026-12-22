@@ -39,6 +39,8 @@ WIDE_SIZE = (1920, 1080)
 SHORT_SIZE = (1080, 1920)
 LOGO_CROP_RATIO = 0.88  # trims 6% off every outer edge of B-roll to hide external watermarks
 SPECIAL_WORK = WORK_DIR / "special_bulletin"
+MAX_SPECIAL_WORDS = 280   # strictly ~1:30-2:00 min max (~240-280 crisp Malayalam words, ONE story)
+MAX_SPECIAL_CHARS = 2500  # hard ceiling matching ~2:00 min at ml-IN-Chirp3-HD-Puck speed
 
 
 def _ui_font(size: int) -> ImageFont.FreeTypeFont:
@@ -47,9 +49,12 @@ def _ui_font(size: int) -> ImageFont.FreeTypeFont:
 
 
 def validate_special_script(data: dict) -> dict:
-    """Strictly validate High-CTR title, pure Malayalam spoken segments, zero fillers, and zero third-party mentions."""
+    """Strictly validate ONE major story, <= 2 min (~240-280 words), High-CTR title, pure Malayalam, zero third-party."""
     if not isinstance(data, dict):
         raise PipelineError("Special Bulletin script must be a JSON object")
+
+    if isinstance(data.get("stories"), list) and len(data["stories"]) > 1:
+        raise PipelineError("Breaking Special Bulletin must cover strictly ONE major story per video")
 
     title = _check_title(str(data.get("title") or ""))
     if GENERIC_TITLE_RE.search(title):
@@ -84,6 +89,14 @@ def validate_special_script(data: dict) -> dict:
             if isinstance(seg, dict) else f"PART {idx + 1}",
             "tts_text": text,
         })
+
+    combined = " ".join(s["tts_text"] for s in checked_segments)
+    word_count = len(combined.split())
+    if word_count > MAX_SPECIAL_WORDS or len(combined) > MAX_SPECIAL_CHARS:
+        raise PipelineError(
+            f"Special Bulletin exceeds 2-minute breaking cap ({word_count} words / {len(combined)} chars; "
+            f"max {MAX_SPECIAL_WORDS} words / {MAX_SPECIAL_CHARS} chars for ONE crisp story)"
+        )
 
     return {
         "title": title,
@@ -346,24 +359,26 @@ def render_special_bulletin(script_path: Path, fmt: str = "wide", broll_path: st
     print(f"Rendered Special Bulletin: {out_file} ({total_frames / FPS:.1f}s)")
     published, failed = {}, {}
     if upload:
+        yt_label = "YouTube Short" if fmt == "short" else "YouTube Video"
         try:
-            yt_url = youtube.upload(
+            yt_url = youtube.upload_file(
                 out_file,
                 title=script["title"],
                 description=script["description"],
                 tags=script["tags"],
+                short=(fmt == "short"),
             )
-            published["YouTube Short" if fmt == "short" else "YouTube Video"] = yt_url
-            print(f"✅ {'YouTube Short' if fmt == 'short' else 'YouTube Video'} Published: {yt_url}")
+            published[yt_label] = yt_url
+            print(f"✅ {yt_label} Published: {yt_url}")
         except PipelineError as error:
-            failed["YouTube"] = str(error)
-            print(f"❌ YouTube Upload Failed: {error}", file=sys.stderr)
+            failed[yt_label] = str(error)
+            print(f"❌ {yt_label} Upload Failed: {error}", file=sys.stderr)
         if fmt == "short" and instagram.connected():
             try:
-                ig_url = instagram.upload_video(out_file, script["description"])
+                ig_url = instagram.upload_file(out_file, script["description"])
                 published["Instagram Reel"] = ig_url
                 print(f"✅ Instagram Reel Published: {ig_url}")
-            except (PipelineError, AttributeError) as error:
+            except PipelineError as error:
                 failed["Instagram Reel"] = str(error)
                 print(f"❌ Instagram Reel Upload Failed: {error}", file=sys.stderr)
         if telegram.connected():

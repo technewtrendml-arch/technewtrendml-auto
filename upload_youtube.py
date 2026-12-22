@@ -248,6 +248,64 @@ def upload_short(script: dict, dry_run: bool) -> str | None:
     return _upload(script, dry_run, True)
 
 
+def upload_file(video_path: Path, title: str, description: str,
+                tags: list[str] | None = None, short: bool = False) -> str:
+    """Upload a standalone rendered video/Short (e.g. Special Bulletin) to @technewtrendml."""
+    file = Path(video_path)
+    if not file.is_file():
+        raise PipelineError(f"Video file does not exist: {file}")
+    if uploads_today() >= DAILY_UPLOADS:
+        raise PipelineError(f"YouTube already got {DAILY_UPLOADS} videos today, the free limit")
+    privacy = setting("YOUTUBE_PRIVACY", False) or "public"
+    if privacy not in ("private", "unlisted", "public"):
+        raise PipelineError("YOUTUBE_PRIVACY must be private, unlisted or public")
+    clean_title = re.sub(r"[<>]", "", str(title or "")).strip()
+    if short and "#shorts" not in clean_title.lower():
+        clean_title = f"{clean_title[:90]} #Shorts"
+    hashtags = f"#Shorts {HASHTAGS}" if short else HASHTAGS
+    body = re.sub(r"[<>]", "", str(description or "")).strip()
+    if "made with AI" not in body:
+        body = f"{body}\n\nThe script, voice and presenter are made with AI.".strip()
+    room = MAX_DESCRIPTION_BYTES - len(hashtags.encode()) - 2
+    final_desc = f"{_shorten(body, room)}\n\n{hashtags}" if hashtags not in body else _shorten(body, MAX_DESCRIPTION_BYTES)
+    clean_tags, used = [], 0
+    for tag in dict.fromkeys([*(tags or []), *BASE_TAGS]):
+        tag = re.sub(r"[<>,\"]", "", str(tag)).strip()
+        if not tag:
+            continue
+        used += len(tag) + 3
+        if used <= MAX_TAG_CHARACTERS:
+            clean_tags.append(tag)
+    details = {
+        "snippet": {
+            "title": clean_title[:100],
+            "description": final_desc,
+            "tags": clean_tags,
+            "categoryId": SCIENCE_AND_TECHNOLOGY,
+            "defaultLanguage": "ml",
+            "defaultAudioLanguage": "ml",
+        },
+        "status": {
+            "privacyStatus": privacy,
+            "selfDeclaredMadeForKids": False,
+            "containsSyntheticMedia": True,
+        },
+    }
+    token = access_token()
+    check_connection(token)
+    print(f"  Sending {file.name} to YouTube")
+    start = _request("POST", UPLOAD_URL, params={"uploadType": "resumable", "part": "snippet,status"},
+                     json=details,
+                     headers={"Authorization": f"Bearer {token}",
+                              "X-Upload-Content-Type": "video/mp4",
+                              "X-Upload-Content-Length": str(file.stat().st_size)})
+    if not start.headers.get("Location"):
+        raise PipelineError("YouTube did not start the upload")
+    video_id = _send(start.headers["Location"], token, file)
+    print(f"Uploaded: https://youtu.be/{video_id} ({privacy})")
+    return f"https://youtu.be/{video_id}"
+
+
 def _upload(script: dict, dry_run: bool, short: bool) -> str | None:
     """Upload one video and give its address."""
     key, file, platform = (("ig_script", REEL_FILE, "youtube_short") if short

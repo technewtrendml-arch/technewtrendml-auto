@@ -90,12 +90,13 @@ class FacebookPage:
         return _call(method, f"{GRAPH_URL}/{path}", self.token, **options)
 
     @contextlib.contextmanager
-    def container(self, details: dict):
+    def container(self, details: dict, video_file=None):
+        target = video_file or REEL_FILE
         container = _new_container(self, details | {"upload_type": "resumable"})
         print("  Sending the video")
-        with REEL_FILE.open("rb") as video:
+        with target.open("rb") as video:
             _call("POST", f"{UPLOAD_URL}/{container}", self.token, "OAuth", data=video,
-                  timeout=600, headers={"offset": "0", "file_size": str(REEL_FILE.stat().st_size)})
+                  timeout=600, headers={"offset": "0", "file_size": str(target.stat().st_size)})
         yield container
 
 
@@ -148,8 +149,8 @@ class Composio:
         return _checked(answer.get("status") or 500, answer.get("data"))
 
     @contextlib.contextmanager
-    def container(self, details: dict):
-        with public_copy(REEL_FILE) as address:  # Instagram fetches the video while it processes it
+    def container(self, details: dict, video_file=None):
+        with public_copy(video_file or REEL_FILE) as address:  # Instagram fetches the video while it processes it
             yield _new_container(self, details | {"video_url": address})
 
 
@@ -349,6 +350,37 @@ def upload_reel(script: dict, dry_run: bool) -> str | None:
             pass  # the reel is live; only its link is missing
     print(f"Posted: {link or 'see your Instagram profile'}")
     return link or None
+
+
+def upload_file(video_path, caption: str, dry_run: bool = False) -> str:
+    """Upload a standalone 9:16 MP4 (e.g. Special Bulletin Short) as an Instagram Reel."""
+    from pathlib import Path
+    video_file = Path(video_path)
+    if not video_file.is_file():
+        raise PipelineError(f"{video_file} does not exist")
+    text = (caption or "").strip()[:CAPTION_LIMIT]
+    if not text:
+        raise PipelineError("Instagram caption is required")
+    if dry_run:
+        print(f"DRY RUN: nothing was uploaded to Instagram.\nVideo: {video_file}\nCaption:\n{text}")
+        return ""
+    if reels_today() >= DAILY_REELS:
+        raise PipelineError(f"Instagram already got {DAILY_REELS} reel today, the limit of this project")
+    account = connect()
+    with account.container({
+        "media_type": "REELS", "caption": text, "share_to_feed": True,
+        "is_ai_generated": True,
+    }, video_file=video_file) as container:
+        _wait_until_ready(account, container)
+    media_id = _publish(account, container)
+    link = ""
+    if media_id:
+        try:
+            link = account.call("GET", media_id, params={"fields": "permalink"}).get("permalink", "")
+        except ApiError:
+            pass
+    print(f"Posted: {link or 'see your Instagram profile'}")
+    return link
 
 
 def main() -> int:

@@ -96,17 +96,20 @@ YOUTUBE_ADDRESS = "rtmps://a.rtmps.youtube.com:443/live2/"
 LISTEN_SECONDS = 20  # short 10-30s real-time commentary chunks
 WAIT_POLL_SECONDS = 30  # poll interval while waiting for a scheduled stream to go live
 FIRST_FRAME_TIMEOUT = 25.0
+VIDEO_STALL_SECONDS = 30.0  # kill & reconnect VideoFeed ffmpeg if no frame arrives for 30s
+RECONNECT_WAIT_MIN = 3  # wait 3-5 seconds before auto-reconnecting dropped ffmpeg/RTMP streams
+RECONNECT_WAIT_MAX = 5
 LISTEN_RATE = 16_000
 COMMENT_LENGTH = (100, 420)  # concise real-time spoken Malayalam bursts
-MAX_RESTARTS = 20
+MAX_RESTARTS = 200  # continuous 6-hour RTMP resilience without terminating mid-broadcast
 AUDIO_ONLY_RE = re.compile(r"\.(?:mp3|aac|ogg|wav|flac|m4a|opus)(?:$|\?)", re.I)
 VIDEO_EXT_RE = re.compile(r"\.(?:mp4|mkv|mov|webm|ts|m4v|avi)(?:$|\?)", re.I)
 OPENING = ("ടെക് ന്യൂ ട്രെൻഡ് മലയാളം ലൈവ് കവറേജ് ആരംഭിക്കുന്നു... ലോഞ്ചിലെ ഓരോ നിർണായക നിമിഷവും "
            "തത്സമയം മലയാളത്തിൽ കാണാം. നിങ്ങളുടെ അഭിപ്രായങ്ങൾ ലൈവ് ചാറ്റിൽ പങ്കുവയ്ക്കൂ.")
 CLOSING = ("ഇന്നത്തെ തത്സമയം വിക്ഷേപണ കവറേജ് ഇവിടെ പൂർത്തിയാവുകയാണ്. നിങ്ങൾക്ക് ഏറ്റവും "
            "ആവേശകരമായി തോന്നിയ നിമിഷം കമന്റ് ചെയ്യൂ... തുടർ അപ്ഡേറ്റുകൾക്കായി ചാനൽ സബ്സ്ക്രൈബ് ചെയ്യൂ.")
-HOLD_RECONNECT_WAIT = 15
-HOLD_COMMENT_SECONDS = 120
+HOLD_RECONNECT_WAIT = 5
+HOLD_COMMENT_SECONDS = 90
 QUIET_STREAK_LIMIT = 3  # speak a crisp periodic Malayalam status update after 3 consecutive quiet cycles
 HOLD_REASSURANCE = (
     "ഔദ്യോഗിക വിക്ഷേപണ ഫീഡ് താൽക്കാലിക ഹോൾഡിലാണ്... സിഗ്നൽ വീണ്ടും സജീവമാകുന്ന ഉടൻ "
@@ -251,10 +254,12 @@ def _has_video_stream(info: dict, url: str) -> bool:
 class Listener(threading.Thread):
     """Reads source audio ONLY for AI Malayalam commentary (never routed to broadcast output)."""
 
-    def __init__(self, url: str, seconds: int, wait_live: bool = True, source: str = ""):
+    def __init__(self, url: str, seconds: int, wait_live: bool = True, source: str = "",
+                 allow_standby: bool = False):
         super().__init__(daemon=True)
         self.url, self.seconds, self.wait_live = url, seconds, wait_live
         self.requested_source = source
+        self.allow_standby = allow_standby
         self.local = not re.match(r"https?://", url)
         if self.local and not Path(url).is_file():
             raise PipelineError("--url must be a web address or an existing video file")
@@ -262,15 +267,24 @@ class Listener(threading.Thread):
         self.official_source = validate_source(url, source)
         self.name_shown = self.official_source
         self.pieces, self.ended, self.stopping = queue.Queue(maxsize=2), False, False
+        self.on_hold = False
         self.process = None
         if self.local:
             self.has_video = bool(VIDEO_EXT_RE.search(url))
             self.address = {"url": url, "is_live": False, "http_headers": {}}
         else:
-            self.address = self._find()
-            self.official_source = validate_source(url, source, self.address)
-            self.name_shown = self.official_source
-            self.has_video = _has_video_stream(self.address, self.url)
+            try:
+                self.address = self._find()
+                self.official_source = validate_source(url, source, self.address)
+                self.name_shown = self.official_source
+                self.has_video = _has_video_stream(self.address, self.url)
+            except PipelineError as error:
+                if not allow_standby:
+                    raise
+                print(f"  Official feed in standby ({str(error)[:120]}); going on air with graceful standby & auto-reconnect")
+                self.address = {}
+                self.has_video = True
+                self.on_hold = True
         if not self.has_video:
             raise PipelineError(
                 "Audio-only streams are disabled — live_watchalong requires real official video footage "
@@ -318,15 +332,22 @@ class Listener(threading.Thread):
     def _source_args(self) -> list[str]:
         if self.local:
             return ["-re", "-i", self.url]
+        stream_url = str(self.address.get("url") or "")
+        if not stream_url:
+            return []
         headers = "".join(f"{k}: {v}\r\n" for k, v in self.address.get("http_headers", {}).items())
         pace = [] if self.address.get("is_live") else ["-re"]
+        reconnect = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
         header_args = ["-headers", headers] if headers else []
-        return [*pace, *header_args, "-i", self.address["url"]]
+        return [*reconnect, *pace, *header_args, "-i", stream_url]
 
-    def _open(self) -> subprocess.Popen:
+    def _open(self) -> subprocess.Popen | None:
+        source_args = self._source_args()
+        if not source_args:
+            return None
         return subprocess.Popen(
             [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "quiet", "-nostdin",
-             *self._source_args(), "-vn", "-ac", "1", "-ar", str(LISTEN_RATE), "-f", "s16le", "-"],
+             *source_args, "-vn", "-ac", "1", "-ar", str(LISTEN_RATE), "-f", "s16le", "-"],
             stdout=subprocess.PIPE)
 
     def run(self) -> None:
@@ -339,23 +360,25 @@ class Listener(threading.Thread):
 
     def _listen(self) -> None:
         size, failures = self.seconds * LISTEN_RATE * 2, 0
-        self.on_hold = False
         while not self.stopping:
             self.process = self._open()
             heard_any = False
-            while data := self.process.stdout.read(size):
-                heard_any = True
-                self.on_hold = False
-                if len(data) > 5 * LISTEN_RATE * 2:
-                    self._keep(data)
-            self.process.wait()
+            exit_code = None
+            if self.process is not None:
+                while data := self.process.stdout.read(size):
+                    heard_any = True
+                    self.on_hold = False
+                    if len(data) > 5 * LISTEN_RATE * 2:
+                        self._keep(data)
+                exit_code = self.process.wait()
             if self.stopping or self.local:
                 return
             # Graceful hold/reconnect loop: never abruptly kill the broadcast if official feed pauses.
             failures = 0 if heard_any else failures + 1
             self.on_hold = True
-            wait_s = min(HOLD_RECONNECT_WAIT * max(1, min(failures, 4)), 60)
-            print(f"  Official feed paused/disconnected (attempt {failures}); holding live stream & retrying in {wait_s}s")
+            wait_s = min(RECONNECT_WAIT_MAX, RECONNECT_WAIT_MIN + min(failures, 2))
+            reason = f"ffmpeg exit={exit_code}" if exit_code is not None else "feed standby"
+            print(f"  Official audio feed paused/dropped ({reason}, attempt {failures}); holding live stream & reconnecting in {wait_s}s")
             time.sleep(wait_s)
             try:
                 refreshed = self._find()
@@ -363,8 +386,9 @@ class Listener(threading.Thread):
                 if _has_video_stream(refreshed, self.url):
                     self.address = refreshed
                     self.has_video = True
+                    self.on_hold = False
             except PipelineError as error:
-                print(f"  Reconnect check waiting ({str(error)[:120]}); continuing graceful hold")
+                print(f"  Reconnect check waiting ({str(error)[:120]}); continuing graceful standby")
                 continue
 
     def _keep(self, data: bytes) -> None:
@@ -399,7 +423,7 @@ def video_crop_filter() -> str:
 
 
 class VideoFeed(threading.Thread):
-    """Decodes real official launch video with outer-edge logo crop and muted source audio (-an)."""
+    """Decodes real official launch video with outer-edge logo crop, auto-reconnect, and muted audio (-an)."""
 
     def __init__(self, listener: Listener):
         super().__init__(daemon=True)
@@ -409,48 +433,82 @@ class VideoFeed(threading.Thread):
         self._lock = threading.Lock()
         self._ready = threading.Event()
         self._frame: np.ndarray | None = None
+        self.last_frame_at = 0.0
 
-    def _open(self) -> subprocess.Popen:
+    def _open(self) -> subprocess.Popen | None:
+        source_args = self.listener._source_args()
+        if not source_args:
+            return None
         return subprocess.Popen(
             [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "quiet", "-nostdin",
-             *self.listener._source_args(), "-an", "-vf", video_crop_filter(),
+             *source_args, "-an", "-vf", video_crop_filter(),
              "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
             stdout=subprocess.PIPE)
 
+    def _watchdog(self, proc: subprocess.Popen, started_at: float) -> None:
+        """Kill a stalled VideoFeed ffmpeg reader if no frame arrives within VIDEO_STALL_SECONDS."""
+        while not self.stopping and proc.poll() is None:
+            time.sleep(3)
+            last = self.last_frame_at or started_at
+            if time.monotonic() - last >= VIDEO_STALL_SECONDS:
+                print(f"  VideoFeed stalled (>{VIDEO_STALL_SECONDS:.0f}s without frames); restarting reader")
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                return
+
     def run(self) -> None:
         failures = 0
-        while not self.stopping and not self.listener.ended:
+        while not self.stopping and (not self.listener.ended or self.listener.allow_standby):
             self.process = self._open()
+            if self.process is None:
+                time.sleep(RECONNECT_WAIT_MIN)
+                continue
             got_frame = False
+            started_at = time.monotonic()
+            self.last_frame_at = started_at
+            if not self.listener.local:
+                threading.Thread(target=self._watchdog, args=(self.process, started_at), daemon=True).start()
+            exit_code = None
             try:
                 while not self.stopping:
                     raw = self.process.stdout.read(FRAME_BYTES)
                     if len(raw) != FRAME_BYTES:
                         break
                     got_frame = True
+                    self.last_frame_at = time.monotonic()
                     frame = np.frombuffer(raw, np.uint8).reshape((SIZE[1], SIZE[0], 3)).copy()
                     if _is_non_black(frame):
                         with self._lock:
                             self._frame = frame
                         self._ready.set()
-            except OSError:
-                pass
+            except OSError as error:
+                print(f"  VideoFeed read error ({error}); reconnecting")
             finally:
                 if self.process and self.process.poll() is None:
                     self.process.kill()
                 if self.process:
-                    self.process.wait()
+                    exit_code = self.process.wait()
             if self.stopping or self.listener.local:
                 return
             failures = 0 if got_frame else failures + 1
-            time.sleep(min(5 * failures, 30) if failures else 3)
+            wait_s = min(RECONNECT_WAIT_MAX, RECONNECT_WAIT_MIN + min(failures, 2))
+            print(f"  VideoFeed disconnected (exit={exit_code}, attempt {failures}); holding frame & reconnecting in {wait_s}s")
+            time.sleep(wait_s)
 
-    def wait_first_frame(self, timeout: float = FIRST_FRAME_TIMEOUT) -> np.ndarray:
-        """Wait for the first real non-black launch video frame before going on air."""
+    def wait_first_frame(self, timeout: float = FIRST_FRAME_TIMEOUT,
+                         allow_standby: bool = False) -> np.ndarray | None:
+        """Wait for the first real non-black launch video frame (or return None for graceful standby)."""
         if not self._ready.wait(timeout):
+            if allow_standby:
+                print("  No live video frames yet — starting in graceful standby mode until official feed arrives")
+                return None
             raise PipelineError("Source stream produced no visible live video frames within timeout")
         frame = self.latest()
         if frame is None:
+            if allow_standby:
+                return None
             raise PipelineError("Source stream produced no visible live video frames")
         return frame
 
@@ -766,12 +824,14 @@ class Stage:
     BOTTOM_H = BOTTOM_BAR_H + BOTTOM_CLEARANCE
     SIDE_W = 14
 
-    def __init__(self, producer: Producer, topic: str, video_feed: VideoFeed, initial_frame: np.ndarray | None = None):
-        if video_feed is None and initial_frame is None:
+    def __init__(self, producer: Producer, topic: str, video_feed: VideoFeed,
+                 initial_frame: np.ndarray | None = None, allow_standby: bool = False):
+        if video_feed is None and initial_frame is None and not allow_standby:
             raise PipelineError("Stage requires a live VideoFeed — dark dashboard fallback is disabled")
         self.producer = producer
         self.topic = topic
         self.video_feed = video_feed
+        self.allow_standby = allow_standby
         self.headline = producer.headline or "SPACEX STARSHIP FLIGHT 16"
         self.source_label = studio.english_only(producer.source, topic) or topic
         self.top_rgb, self.top_alpha = _split_rgba(self._build_top_news_frame())
@@ -781,8 +841,33 @@ class Stage:
             include_deals=True, fps=FPS,
         )
         self.mini_bars = np.full(8, 0.14, np.float32)
-        self.last_video_frame = initial_frame.copy() if initial_frame is not None else None
+        self.standby_frame = self._build_standby_frame()
+        self.last_video_frame = initial_frame.copy() if initial_frame is not None else (
+            self.standby_frame.copy() if allow_standby else None
+        )
         self.frame = self.last_video_frame
+
+    def _build_standby_frame(self) -> np.ndarray:
+        """Clean branded @technewtrendml standby slate shown ONLY while official feed pauses/starts."""
+        w, h = SIZE
+        img = Image.new("RGB", (w, h), (10, 20, 42))
+        draw = ImageDraw.Draw(img)
+        # Subtle deep-navy gradient bands so standby frame is visually crisp and non-black
+        for y in range(0, h, 4):
+            shade = int(10 + 18 * (y / h))
+            draw.rectangle((0, y, w, y + 4), fill=(shade, shade + 12, shade + 34))
+        cx, cy = w // 2, h // 2 - 12
+        draw.rounded_rectangle((cx - 420, cy - 110, cx + 420, cy + 110), radius=24,
+                               fill=(12, 26, 52), outline=(56, 189, 248), width=3)
+        f_head, hw, _ = _fit_text(draw, self.headline.upper(), 780, 32, 20)
+        draw.text((cx - hw // 2, cy - 64), self.headline.upper(), font=f_head, fill=(248, 250, 252))
+        status_line = f"OFFICIAL {self.source_label.upper()} FEED STANDBY  •  MALAYALAM LIVE COMMENTARY"
+        f_sub, sw, _ = _fit_text(draw, status_line, 780, 20, 14)
+        draw.text((cx - sw // 2, cy + 2), status_line, font=f_sub, fill=(125, 211, 252))
+        hint = "RECONNECTING TO OFFICIAL VIDEO STREAM — STAY TUNED @technewtrendml"
+        f_hint, htw, _ = _fit_text(draw, hint, 780, 17, 13)
+        draw.text((cx - htw // 2, cy + 48), hint, font=f_hint, fill=(203, 213, 225))
+        return np.array(img, np.uint8)
 
     def _build_top_news_frame(self) -> Image.Image:
         """Fully opaque top news-frame header sealing upper corners cleanly."""
@@ -869,7 +954,10 @@ class Stage:
         if live_video is not None:
             self.last_video_frame = live_video
         if self.last_video_frame is None:
-            raise PipelineError("No live launch video frame available to render")
+            if self.allow_standby:
+                self.last_video_frame = self.standby_frame.copy()
+            else:
+                raise PipelineError("No live launch video frame available to render")
 
         frame = self.last_video_frame.copy()
         _blend_band(frame, 0, self.TOP_H, self.top_rgb, self.top_alpha)
@@ -945,19 +1033,32 @@ class Sender:
         """ffmpeg's own words without the stream key."""
         return self.log.read_text("utf-8", "replace").replace(self.target, "YouTube")[-400:].strip()
 
+    def _reconnect(self, reason: str, cause: Exception | None = None) -> None:
+        """Cleanly kill any stalled/exited FFmpeg encoder, wait 3-5s, and reconnect to the same RTMP key."""
+        if self.encoder is not None:
+            try:
+                self.encoder.kill()
+                self.encoder.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        self.restarts += 1
+        detail = self.problem() or reason
+        if not self.target.startswith("rtmp") or self.restarts > MAX_RESTARTS:
+            raise PipelineError(f"The broadcast stopped: {detail}") from cause
+        wait_s = min(RECONNECT_WAIT_MAX, RECONNECT_WAIT_MIN + min(self.restarts - 1, 2))
+        print(f"  RTMP encoder interrupted ({detail}); reconnecting to YouTube in {wait_s}s (attempt {self.restarts}/{MAX_RESTARTS})")
+        time.sleep(wait_s)
+        self.start()
+
     def send(self, frame: np.ndarray, sound: bytes) -> None:
+        if self.encoder is None or self.encoder.poll() is not None:
+            code = self.encoder.poll() if self.encoder is not None else None
+            self._reconnect(f"ffmpeg exited unexpectedly (code={code})")
         try:
             self.sound.put(sound, timeout=10)
             self.encoder.stdin.write(frame)
         except (OSError, queue.Full) as error:
-            self.encoder.kill()
-            self.encoder.wait()
-            self.restarts += 1
-            if not self.target.startswith("rtmp") or self.restarts > MAX_RESTARTS:
-                raise PipelineError(f"The broadcast stopped: {self.problem()}") from error
-            print(f"  The line broke, connecting again ({self.restarts}): {self.problem()}")
-            time.sleep(min(5 * self.restarts, 30))
-            self.start()
+            self._reconnect(f"{type(error).__name__}: {error}", cause=error)
 
     def stop(self) -> None:
         try:
@@ -1053,8 +1154,10 @@ def main() -> int:
         OUTPUT_DIR.mkdir(exist_ok=True)
         WORK_DIR.mkdir(exist_ok=True)
         print("1/3 Opening verified official video feed")
+        standby_ok = not options.test
         listener = Listener(options.url, min(300, max(10, options.every)),
-                            wait_live=not options.no_wait, source=options.source)
+                            wait_live=not options.no_wait, source=options.source,
+                            allow_standby=standby_ok)
         source = listener.official_source[:40]
         print(f"2/3 Starting live video reader with logo-crop + @technewtrendml news-frame ({source})")
         producer = Producer(listener, options.topic, source, title=options.title,
@@ -1062,8 +1165,9 @@ def main() -> int:
         print(f"  SEO Title: {producer.seo_title}")
         video_feed = VideoFeed(listener)
         video_feed.start()
-        first_frame = video_feed.wait_first_frame()
-        stage, sender = Stage(producer, options.topic, video_feed, initial_frame=first_frame), Sender(target)
+        first_frame = video_feed.wait_first_frame(allow_standby=standby_ok)
+        stage = Stage(producer, options.topic, video_feed, initial_frame=first_frame, allow_standby=standby_ok)
+        sender = Sender(target)
         print(f"3/3 {'Recording a test' if options.test else 'ON AIR'}, Ctrl+C ends it")
         if not options.test and telegram.connected():
             telegram.send(f"🔴 LIVE STARTED: {producer.seo_title}\nOfficial Source: {source}\nStream: {options.url}")

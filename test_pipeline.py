@@ -403,12 +403,27 @@ class Script(unittest.TestCase):
             run([0] * 8, [wrong] * 8, 1)
 
     def test_breaking_tells_one_story(self):
-        parts = [story(i, 930, headline="തലക്കെട്ട്", chapter="Tesla") for i in range(4)]
-        parts[2]["tts_text"] = spoken(930)  # only the first part must name the source
-        draft = Bulletin(names=[], intro=spoken(220), outro=spoken(220)[:-1] + "?", title="Tesla വാർത്ത", description="വിവരണം",
+        # Realistic Malayalam word length (~9 chars/word -> ~210 words, ~1,950 chars, ~1:55 min).
+        body = " ".join(["സാങ്കേതികവാർത്ത"] * 38) + "."
+        parts = [story(i, 560, headline="തലക്കെട്ട്", chapter="Tesla") for i in range(3)]
+        parts[0]["tts_text"] = "റോയിട്ടേഴ്സ് " + body
+        parts[1]["tts_text"] = body
+        parts[2]["tts_text"] = body  # only the first part must name the source
+        intro = " ".join(["പ്രധാനവാർത്ത"] * 15) + "."
+        outro = " ".join(["സബ്സ്ക്രൈബ്"] * 14) + "?"
+        draft = Bulletin(names=[], intro=intro, outro=outro, title="Tesla വാർത്ത", description="വിവരണം",
                          tags=["tech"], stories=parts)
         built = generate_script.build_breaking(draft, STORIES[0])
-        self.assertEqual([s["story"] for s in built["sections"]], [None, 0, 0, 0, 0, None])
+        self.assertEqual([s["story"] for s in built["sections"]], [None, 0, 0, 0, None])
+        # Oversized breaking script (> 280 words / > 2 minutes) is rejected.
+        wordy_parts = [story(i, 560, headline="തലക്കെട്ട്", chapter="Tesla") for i in range(3)]
+        wordy_parts[0]["tts_text"] = "റോയിട്ടേഴ്സ് " + " ".join(["വാർത്ത"] * 100)
+        wordy_parts[1]["tts_text"] = " ".join(["വാർത്ത"] * 100)
+        wordy_parts[2]["tts_text"] = " ".join(["വാർത്ത"] * 100)
+        wordy = Bulletin(names=[], intro=intro, outro=outro, title="Tesla വാർത്ത",
+                         description="വിവരണം", tags=["tech"], stories=wordy_parts)
+        with self.assertRaises(ValueError):
+            generate_script.build_breaking(wordy, STORIES[0])
 
     def test_next_model_when_one_is_used_up(self):
         def client(api_key, **_):
@@ -1650,6 +1665,75 @@ class Live(unittest.TestCase):
         )
         self.assertIn("✅ YouTube Short Published", msg)
         self.assertIn("❌ Instagram Reel Upload Failed", msg)
+
+        # Special Bulletin upload helpers exist & single-story / <=280-word cap is enforced.
+        import common
+        import special_bulletin as sb
+        import upload_reel as ig_mod
+        import upload_youtube as yt_mod
+        self.assertTrue(callable(yt_mod.upload_file))
+        self.assertTrue(callable(ig_mod.upload_file))
+        sample = json.loads((common.ROOT / "scripts" / "sample_openai_eim1_bulletin.json").read_text(encoding="utf-8"))
+        self.assertTrue(sb.validate_special_script(sample))
+        with self.assertRaises(common.PipelineError):
+            sb.validate_special_script({**sample, "stories": ["story1", "story2"]})
+        with self.assertRaises(common.PipelineError):
+            sb.validate_special_script({**sample, "segments": [{"label": "LONG", "tts_text": " ".join(["വാർത്ത"] * 285)}]})
+        # Both workflows restore the shared breaking-radar- deals cache.
+        for wf in ("special_bulletin.yml", "live_watchalong.yml"):
+            text = (common.ROOT / ".github" / "workflows" / wf).read_text(encoding="utf-8")
+            self.assertIn("restore-keys: breaking-radar-", text)
+
+        # 6-hour continuous live stability: timeout-minutes: 355, FFmpeg reconnect flags, RTMP auto-reconnect, standby fallback.
+        live_wf = (common.ROOT / ".github" / "workflows" / "live_watchalong.yml").read_text(encoding="utf-8")
+        self.assertIn("timeout-minutes: 355", live_wf)
+        self.assertGreaterEqual(live.MAX_RESTARTS, 100)
+        dummy_listener = SimpleNamespace(local=False, address={"url": "https://example.test/live.m3u8", "is_live": True, "http_headers": {}})
+        src_args = live.Listener._source_args(dummy_listener)
+        self.assertEqual(src_args[:6], ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+
+        # Graceful standby frame switches seamlessly to real official footage once feed arrives.
+        fake_prod = SimpleNamespace(headline="SpaceX Starship Flight 16", source="SpaceX")
+        feed_holder = {"frame": None}
+        standby_stage = live.Stage(fake_prod, "SPACE", video_feed=SimpleNamespace(latest=lambda: feed_holder["frame"]), allow_standby=True)
+        audio = np.zeros(1470, np.float32)
+        f_standby = standby_stage.draw(0, audio, speaking=False)
+        self.assertTrue(live._is_non_black(f_standby))
+        self.assertTrue(standby_stage.ticker.has_deals)
+        live_sample = np.full((720, 1280, 3), (35, 90, 130), np.uint8)
+        feed_holder["frame"] = live_sample
+        f_live = standby_stage.draw(1, audio, speaking=True)
+        self.assertTrue(np.array_equal(f_live[120:600, 40:-40], live_sample[120:600, 40:-40]))
+
+        # Sender auto-reconnects to same RTMP key after unexpected FFmpeg exit without aborting broadcast.
+        with tempfile.TemporaryDirectory() as tmp:
+            sender = live.Sender("rtmps://a.rtmps.youtube.com:443/live2/test-key-12345678")
+            sender.log = Path(tmp) / "live.log"
+            sender.log.write_text("connection reset by peer", encoding="utf-8")
+            restarted = []
+            fake_proc = SimpleNamespace(
+                poll=lambda: 1,
+                kill=lambda: None,
+                wait=lambda timeout=None: 1,
+                stdin=SimpleNamespace(write=lambda _: None),
+            )
+            sender.encoder = fake_proc
+            sender.sound = live.queue.Queue()
+            def fake_start():
+                restarted.append(sender.target)
+                sender.encoder = SimpleNamespace(
+                    poll=lambda: None,
+                    kill=lambda: None,
+                    wait=lambda timeout=None: 0,
+                    stdin=SimpleNamespace(write=lambda _: None),
+                )
+                sender.sound = live.queue.Queue()
+            with mock.patch.object(sender, "start", side_effect=fake_start), \
+                    mock.patch.object(live.time, "sleep") as slept, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                sender.send(f_live, b"\x00" * 16)
+            self.assertEqual(restarted, [sender.target])
+            self.assertTrue(3 <= slept.call_args[0][0] <= 5)
 
 
 class Lips(unittest.TestCase):
