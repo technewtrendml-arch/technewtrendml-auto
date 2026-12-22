@@ -511,5 +511,41 @@
     "platform": "youtube_short",
     "media_id": "4tOqy5NnXIo",
     "posted_at": "2026-12-21T16:31:14+00:00"
+  },
+  {
+    "url": "gsmarena.com/xiaomi_18_pro_and_xiaomi_18_pro_max_are_now_available_in_the_uk-news-76013.php",
+    "title": "Xiaomi 18 Pro and Xiaomi 18 Pro Max are now available in the UK",
+    "normalized_title": "18 available max pro uk xiaomi",
+    "source": "GSMArena",
+    "platform": "youtube",
+    "media_id": "O4c05FNw0Bc",
+    "posted_at": "2026-12-22T01:52:01+00:00"
+  },
+  {
+    "url": "carscoops.com/2353436/nio-et5-touring-china",
+    "title": "Nio's All-New ET5T Is A Truly Sexy Estate For China",
+    "normalized_title": "all china estate et5t nio s sexy truly",
+    "source": "Carscoops",
+    "platform": "youtube",
+    "media_id": "O4c05FNw0Bc",
+    "posted_at": "2026-12-22T01:52:01+00:00"
+  },
+  {
+    "url": "theregister.com/security/2026/12/22/two-more-alleged-shinyhunters-named-while-accusations-fly-of-murder-for-hire-plot-against-ex-google-threat-hunter/5318089",
+    "title": "Two more alleged ShinyHunters named while accusations fly of murder-for-hire plot against ex-Google threat hunter",
+    "normalized_title": "accusations against alleged ex fly google hire hunter more murder named plot shinyhunters threat two while",
+    "source": "The Register",
+    "platform": "youtube",
+    "media_id": "O4c05FNw0Bc",
+    "posted_at": "2026-12-22T01:52:01+00:00"
+  },
+  {
+    "url": "space.com/space-exploration/launches-spacecraft/spacex-starship-flight-16-super-heavy-catch-starlink-satellites",
+    "title": "SpaceX launches Starship Flight 16 megarocket, catches giant booster in double landing attempt (video)",
+    "normalized_title": "16 attempt booster catches double flight giant landing launches megarocket spacex starship video",
+    "source": "Space.com",
+    "platform": "youtube",
+    "media_id": "O4c05FNw0Bc",
+    "posted_at": "2026-12-22T01:52:01+00:00"
   }
 ]
