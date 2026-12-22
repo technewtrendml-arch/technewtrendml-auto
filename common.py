@@ -5,7 +5,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import imageio_ffmpeg
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent
@@ -50,6 +49,8 @@ def write_json(path: Path, data) -> None:
 
 
 def run_ffmpeg(*args) -> bytes:
+    import imageio_ffmpeg
+
     command = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
                "-nostdin", "-y", *map(str, args)]
     result = subprocess.run(command, capture_output=True)

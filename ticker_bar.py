@@ -11,10 +11,6 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import numpy as np
-from PIL import Image, ImageDraw
-
-from captions import TextPainter
 from common import ROOT, write_json
 from generate_script import THIRD_PARTY_CHANNELS_RE
 
@@ -178,9 +174,12 @@ def format_deal_ticker(deal: dict) -> str:
     return f"DEAL: {deal['product']} — ₹{deal['price_inr']} ({deal['store']}) • വിലയ്ക്ക് മാറ്റം വരാം"
 
 
-def _render_text_strip(painter: TextPainter, text: str, font_size: int, height: int,
-                       bg_rgb: tuple[int, int, int], text_rgb: tuple[int, int, int]) -> np.ndarray:
+def _render_text_strip(painter, text: str, font_size: int, height: int,
+                       bg_rgb: tuple[int, int, int], text_rgb: tuple[int, int, int]):
     """Pre-render a seamless horizontal scrolling RGB strip using HarfBuzz Malayalam+Latin shaping."""
+    import numpy as np
+    from PIL import Image
+
     gap = 120
     text_w = int(np.ceil(painter.width(text, font_size)))
     unit_w = max(320, text_w + gap)
@@ -195,10 +194,13 @@ def _render_text_strip(painter: TextPainter, text: str, font_size: int, height: 
     return np.concatenate([unit, unit, unit], axis=1)
 
 
-def _build_badge(painter: TextPainter, label: str, width: int, height: int,
+def _build_badge(painter, label: str, width: int, height: int,
                  pill_rgb: tuple[int, int, int], text_rgb: tuple[int, int, int],
-                 font_size: int) -> np.ndarray:
+                 font_size: int):
     """Solid opaque left-hand ticker mode badge (e.g., ADS & SPONSORS or HOT DEAL)."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+
     img = Image.new("RGB", (width, height), (6, 12, 26))
     draw = ImageDraw.Draw(img)
     draw.rounded_rectangle((12, 6, width - 10, height - 6), radius=(height - 12) // 2, fill=pill_rgb)
@@ -218,6 +220,9 @@ class RollingTicker:
     def __init__(self, width: int, bar_height: int = 52, clearance: int = 44,
                  include_deals: bool = True, deals_path: Path | None = None,
                  fps: int = 30, speed_px: float = 115.0, cycle_seconds: float = 14.0):
+        import numpy as np
+        from captions import TextPainter
+
         self.width = width
         self.bar_height = bar_height
         self.clearance = clearance
@@ -267,8 +272,10 @@ class RollingTicker:
     def has_deals(self) -> bool:
         return any(m["kind"] == "deal" for m in self.modes)
 
-    def render(self, frame_number: int, force_mode: str = "") -> np.ndarray:
+    def render(self, frame_number: int, force_mode: str = ""):
         """Return a 100% solid opaque (total_height, width, 3) RGB strip for the given frame number."""
+        import numpy as np
+
         if force_mode:
             mode = next((m for m in self.modes if m["kind"] == force_mode), self.modes[0])
             local_frame = frame_number

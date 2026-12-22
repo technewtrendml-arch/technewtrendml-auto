@@ -37,7 +37,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: pip-radar-${{ runner.os }}-v1
+          key: pip-radar-${{ runner.os }}-v2
       - name: Restore radar deduplication & live deals cache
         uses: actions/cache@v4
         with:
@@ -47,7 +47,7 @@ jobs:
           key: breaking-radar-${{ github.run_id }}
           restore-keys: breaking-radar-
       - name: Install lightweight packages only
-        run: pip install -q requests feedparser google-genai pydantic python-dotenv
+        run: pip install -q requests feedparser google-genai pydantic python-dotenv beautifulsoup4
       - name: Scan all 8 verticals & update deals cache + Telegram alerts
         run: |
           args=()
