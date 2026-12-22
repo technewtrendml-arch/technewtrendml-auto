@@ -1438,18 +1438,31 @@ class Live(unittest.TestCase):
                 calls.append(url)
                 if len(calls) == 1:
                     raise live.yt_dlp.utils.DownloadError("This live event will begin in 2 minutes.")
-                return {"channel": "SpaceX", "is_live": True, "url": "https://example.test/audio"}
+                return {"channel": "SpaceX", "is_live": True, "vcodec": "h264", "url": "https://example.test/live.m3u8"}
 
         with mock.patch.object(live.yt_dlp, "YoutubeDL", FakeYDL), \
                 mock.patch.object(live.time, "sleep"), \
                 contextlib.redirect_stdout(io.StringIO()):
-            listener = live.Listener("https://www.youtube.com/watch?v=Bl1tKGZzPvk", 20, wait_live=True)
+            listener = live.Listener("https://x.com/SpaceX", 20, wait_live=True, source="SpaceX")
         self.assertEqual(len(calls), 2)
         self.assertEqual(listener.name_shown, "SpaceX")
 
-    def test_non_youtube_hls_direct_and_offline_wait(self):
-        # Direct audio/HLS stream falls back cleanly when yt-dlp says Unsupported URL.
-        class UnsupportedYDL:
+    def test_strict_official_sources_and_video_only(self):
+        # Official agency/company feeds pass.
+        for official in ("SpaceX", "NASA", "Rocket Lab", "Arianespace", "ESA"):
+            self.assertEqual(live.validate_source("https://example.test/live.m3u8", official), official)
+
+        # Blacklisted third-party commentator channels are rejected even if --source claims SpaceX.
+        for bad_channel in ("NASASpaceflight", "NSF", "LabPadre", "Everyday Astronaut"):
+            with self.assertRaises(live.PipelineError):
+                live.validate_source("https://x.com/i/broadcasts/123", "SpaceX", {"channel": bad_channel})
+
+        # Non-official unknown channels are rejected.
+        with self.assertRaises(live.PipelineError):
+            live.validate_source("https://npr-ice.streamguys1.com/live.mp3", "NPR")
+
+        # Audio-only official stream is rejected (video-only policy).
+        class AudioOnlyYDL:
             def __init__(self, _):
                 pass
             def __enter__(self):
@@ -1457,14 +1470,13 @@ class Live(unittest.TestCase):
             def __exit__(self, *_):
                 return False
             def extract_info(self, url, download=False):
-                raise live.yt_dlp.utils.DownloadError(f"ERROR: Unsupported URL: {url}")
+                return {"channel": "NASA", "is_live": True, "vcodec": "none", "url": url}
 
-        with mock.patch.object(live.yt_dlp, "YoutubeDL", UnsupportedYDL):
-            direct = live.Listener("https://npr-ice.streamguys1.com/live.mp3", 20, wait_live=False)
-        self.assertTrue(direct.address["is_live"])
-        self.assertEqual(direct.address["url"], "https://npr-ice.streamguys1.com/live.mp3")
+        with mock.patch.object(live.yt_dlp, "YoutubeDL", AudioOnlyYDL):
+            with self.assertRaises(live.PipelineError):
+                live.Listener("https://nasa.gov/live.mp3", 20, wait_live=False, source="NASA")
 
-        # Twitch/X offline stream waits until live and unwraps playlist entries.
+        # Official X/HLS stream waits until live and unwraps playlist entries.
         attempts = []
         class OfflineThenLiveYDL:
             def __init__(self, _):
@@ -1477,17 +1489,41 @@ class Live(unittest.TestCase):
                 attempts.append(url)
                 if len(attempts) == 1:
                     raise live.yt_dlp.utils.DownloadError("ERROR: [twitch:stream] nasa: The channel is not currently live")
-                return {"entries": [{"channel": "SpaceX", "is_live": True, "url": "https://example.test/live.m3u8"}]}
+                return {"entries": [{"channel": "SpaceX", "is_live": True, "vcodec": "h264", "url": "https://example.test/live.m3u8"}]}
 
         with mock.patch.object(live.yt_dlp, "YoutubeDL", OfflineThenLiveYDL), \
                 mock.patch.object(live.time, "sleep"), \
                 contextlib.redirect_stdout(io.StringIO()):
-            stream = live.Listener("https://x.com/SpaceX", 20, wait_live=True)
+            stream = live.Listener("https://x.com/SpaceX", 20, wait_live=True, source="SpaceX")
         self.assertEqual(len(attempts), 2)
         self.assertEqual(stream.address["url"], "https://example.test/live.m3u8")
-        self.assertEqual(stream.name_shown, "SpaceX")
+        self.assertEqual(stream.official_source, "SpaceX")
+        self.assertTrue(stream.has_video)
 
-    def test_seo_title_and_no_avatar_stage(self):
+    def test_banned_fillers_and_real_video_news_frame(self):
+        # Banned Malayalam filler words are rejected in live commentary validation.
+        for filler in ("നന്ദി", "സന്തോഷം", "കൂട്ടുകാരെ", "സ്വാഗതം"):
+            bad = live.Comment(
+                heard="Starship liftoff at 33 engines",
+                quiet=False,
+                names=[],
+                comment=f"{filler}! സ്റ്റാർഷിപ്പ് 33 റാപ്റ്റർ എഞ്ചിനുകളുമായി വിക്ഷേപണത്തിന് തയ്യാറാകുന്നു, ഇന്ധനം നിറയ്ക്കൽ പൂർത്തിയായി.",
+                facts=[],
+            )
+            with self.assertRaises(ValueError):
+                live.check_comment(bad)
+
+        # Clean journalistic Malayalam commentary passes.
+        good = live.Comment(
+            heard="Starship liftoff with 33 engines",
+            quiet=False,
+            names=[live.Name(screen="Starship", spoken="സ്റ്റാർഷിപ്പ്")],
+            comment="സ്റ്റാർഷിപ്പ് 33 റാപ്റ്റർ എഞ്ചിനുകളുമായി കുതിച്ചുയരാൻ തയ്യാറാകുന്നു, അവസാനഘട്ട പരിശോധനകൾ പൂർത്തിയായി.",
+            facts=[],
+        )
+        self.assertTrue(live.check_comment(good)[0])
+
+        # SEO title helper and logo-crop ffmpeg filter.
         self.assertEqual(
             live.seo_live_title("SpaceX Starship Flight 16 Live | Malayalam Commentary | Watch Along"),
             "SpaceX Starship Flight 16 Live | Malayalam Commentary | Watch Along",
@@ -1496,31 +1532,29 @@ class Live(unittest.TestCase):
             live.seo_live_title("Apple WWDC 2026 Keynote"),
             "Apple WWDC 2026 Keynote Live | Malayalam Commentary | @technewtrendml",
         )
-        self.assertEqual(
-            live.banner_title("SpaceX Starship Flight 16 Live | Malayalam Commentary | Watch Along"),
-            "SpaceX Starship Flight 16",
-        )
-        # Dashboard mode (audio-only / fallback) renders non-black 720p RGB with live waveform.
-        fake_producer = SimpleNamespace(
-            headline="SpaceX Starship Flight 16",
-            source="SpaceX",
-        )
-        stage = live.Stage(fake_producer, "SPACE", video_feed=None)
-        audio = (np.sin(np.linspace(0, 40, 1470)) * 0.6).astype(np.float32)
-        with contextlib.redirect_stdout(io.StringIO()):
-            dash_frame = stage.draw(45, audio, speaking=True)
-        self.assertEqual(dash_frame.shape, (720, 1280, 3))
-        self.assertTrue(live._is_non_black(dash_frame))
+        self.assertIn("crop=iw*0.88:ih*0.88", live.video_crop_filter())
 
-        # Source video mode blends minimal overlay cleanly without black frames.
+        # Dark dashboard is removed: Stage refuses missing video feed.
+        fake_producer = SimpleNamespace(headline="SpaceX Starship Flight 16", source="SpaceX")
+        with self.assertRaises(live.PipelineError):
+            live.Stage(fake_producer, "SPACE", video_feed=None)
+
+        # Real video mode blends top & bottom news-frame corner shields and preserves center footage.
         sample_video = np.full((720, 1280, 3), (45, 70, 110), np.uint8)
         fake_feed = SimpleNamespace(latest=lambda: sample_video)
+        audio = (np.sin(np.linspace(0, 40, 1470)) * 0.6).astype(np.float32)
         video_stage = live.Stage(fake_producer, "SPACE", video_feed=fake_feed)
-        with contextlib.redirect_stdout(io.StringIO()):
-            vid_frame = video_stage.draw(45, audio, speaking=True)
+        vid_frame = video_stage.draw(45, audio, speaking=True)
         self.assertEqual(vid_frame.shape, (720, 1280, 3))
-        self.assertFalse(np.array_equal(vid_frame[:96], sample_video[:96]))  # top overlay blended
-        self.assertTrue(np.array_equal(vid_frame[120:], sample_video[120:]))  # unobstructed video below top bar
+        self.assertFalse(np.array_equal(vid_frame[:live.Stage.TOP_H], sample_video[:live.Stage.TOP_H]))
+        self.assertFalse(np.array_equal(vid_frame[-live.Stage.BOTTOM_H:], sample_video[-live.Stage.BOTTOM_H:]))
+        self.assertTrue(np.array_equal(vid_frame[120:600], sample_video[120:600]))
+
+        # Holds last real video frame during momentary hiccup (never black or dark dashboard).
+        hiccup_stage = live.Stage(fake_producer, "SPACE", video_feed=SimpleNamespace(latest=lambda: None), initial_frame=sample_video)
+        held = hiccup_stage.draw(46, audio, speaking=False)
+        self.assertTrue(live._is_non_black(held))
+        self.assertTrue(np.array_equal(held[120:600], sample_video[120:600]))
 
 
 class Lips(unittest.TestCase):

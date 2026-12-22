@@ -1,17 +1,19 @@
 name: Live watchalong
 
-# 100% hands-free real-time AI Malayalam live commentary for launch events (no mic/OBS needed).
-# - Uses non-YouTube source URLs (SpaceX X broadcast https://x.com/i/broadcasts/... or
-#   https://x.com/SpaceX, Twitch, or direct HLS .m3u8/audio streams) because YouTube blocks
-#   unauthenticated yt-dlp requests from GitHub Actions datacenter IPs.
-# - Trigger via Run workflow ahead of tonight's SpaceX Starship Flight 16 launch (~12:00 AM Qatar).
+# 100% hands-free real-time AI Malayalam live commentary over official launch video feeds.
+# - Official agency/company video feeds ONLY (SpaceX, NASA, Rocket Lab, Arianespace, ESA).
+#   Third-party commentator streams (NSF, LabPadre, Everyday Astronaut, etc.) are auto-blocked.
+# - Always shows real live launch video inside our @technewtrendml news-frame overlay (outer edges
+#   cropped to hide external logos, source audio completely muted — only Malayalam Chirp 3 HD voice
+#   + news theme music).
+# - Non-YouTube URLs required on GitHub Actions (SpaceX X broadcast, official HLS .m3u8, etc.).
 on:
   schedule:
     - cron: "55 16 21 12 *" # Dec 21 16:55 UTC (7:55 PM Qatar / 10:25 PM IST) — Live unlock reminder
   workflow_dispatch:
     inputs:
       url:
-        description: Non-YouTube source livestream URL (SpaceX X broadcast, Twitch, or direct HLS .m3u8)
+        description: Official non-YouTube live VIDEO URL (SpaceX, NASA, Rocket Lab, Arianespace, ESA only)
         type: string
         default: "https://x.com/SpaceX"
       topic:
@@ -20,7 +22,7 @@ on:
         options: [SPACE, MOBILE, AI, AUTO, CYBER, GADGETS]
         default: SPACE
       source:
-        description: Source label
+        description: Official source (SpaceX, NASA, Rocket Lab, Arianespace, ESA)
         type: string
         default: "SpaceX"
       title:

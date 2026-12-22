@@ -77,6 +77,7 @@ MILESTONE_PATTERNS = [
 
 PHONETICS_RULES = """BROADCAST MALAYALAM STYLE & PRONUNCIATION RULES:
 - Energetic, natural, crisp spoken Kerala Malayalam like a charismatic TV/YouTube tech anchor talking directly to viewers in Kerala and the Gulf — NEVER stiff, bookish, or robotic word-for-word translation.
+- STRICT NO-FILLER RULE: NEVER repeat filler words like "നന്ദി", "സന്തോഷം", "കൂട്ടുകാരെ", or "സ്വാഗതം" between segments, chapters, or sentences. Keep transitions crisp, natural, and journalistic.
 - Use short, punchy sentences with natural breath pauses (..., ! ,) so ml-IN-Chirp3-HD-Puck sounds lively and effortless.
 - Strictly NEVER write "12-hour", "12 HOUR UPDATE", "12 മണിക്കൂറിനുള്ളിൽ", or "12 മണിക്കൂറിനകം".
 - Only Malayalam letters in narration (plus digits for real technical counts/data like 33, 120, 70).
@@ -653,7 +654,7 @@ CHAPTERS TO WRITE IN PART 1 (in exact order):
 {chr(10).join(f'{i}. {title}: {desc}' for i, (title, desc) in enumerate(part_a_chapters, 1))}
 
 LENGTH TARGET (CRITICAL for 10-minute total runtime):
-- intro: 300 to 420 Malayalam characters (energetic, warm welcome to Starship Flight 16 {phase} highlights).
+- intro: 300 to 420 Malayalam characters (crisp, energetic journalistic opening to Starship Flight 16 {phase} highlights — no repetitive greetings or filler words).
 - EACH of the 4 chapters: 1050 to 1250 Malayalam characters of lively, punchy spoken Malayalam.
 - chapter titles MUST stay crisp English (<= 42 chars).
 

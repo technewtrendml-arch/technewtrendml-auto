@@ -125,6 +125,8 @@ KEEP THEM WATCHING
   very first words are the most surprising TRUE fact of the biggest story, told so that people want
   to know how or why. Make them curious, never lie to them: the answer must come in the video, and
   what is only planned or possible is never called done.
+- NO REPETITIVE FILLER WORDS: NEVER repeat filler words like "നന്ദി", "സന്തോഷം", "കൂട്ടുകാരെ", or
+  "സ്വാഗതം" between segments, stories, or sentences. Keep transitions crisp, natural, and journalistic.
 
 SPOKEN TEXT is read aloud by a Malayalam voice, so it uses Malayalam letters ONLY. Write every
 English word, brand and abbreviation the way Malayalis say it: WhatsApp = വാട്സാപ്പ്, AI = എഐ,
