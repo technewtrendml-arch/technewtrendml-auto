@@ -127,6 +127,15 @@ KEEP THEM WATCHING
   what is only planned or possible is never called done.
 - NO REPETITIVE FILLER WORDS: NEVER repeat filler words like "നന്ദി", "സന്തോഷം", "കൂട്ടുകാരെ", or
   "സ്വാഗതം" between segments, stories, or sentences. Keep transitions crisp, natural, and journalistic.
+- ZERO THIRD-PARTY RULE: NEVER mention third-party YouTube channels or creators (such as
+  NASASpaceflight, NSF, LabPadre, Everyday Astronaut) anywhere in scripts, titles, or descriptions.
+- HIGH-CTR TITLE & THUMBNAIL RULES:
+  - Strictly NEVER use generic titles like "Daily Tech News", "Tech Update", "2-Minute Bulletin",
+    "News Bulletin", or leading dates ("Dec 22", "2026-12-22").
+  - First 50 characters MUST carry the single biggest breaking story hook in a curiosity-driven,
+    factual, non-clickbait way so mobile viewers see the core headline immediately.
+  - Naturally balance searchable English tech keywords (OpenAI, SpaceX Starship, AI Agent, iPhone)
+    with sharp, natural Malayalam phrasing. Never promise anything not delivered in the video.
 
 SPOKEN TEXT is read aloud by a Malayalam voice, so it uses Malayalam letters ONLY. Write every
 English word, brand and abbreviation the way Malayalis say it: WhatsApp = വാട്സാപ്പ്, AI = എഐ,
@@ -443,6 +452,24 @@ def _check_spans(text: str, facts: str, name: str) -> None:
                              "Leave it out, also in a joke")
 
 
+BANNED_FILLERS_RE = re.compile(
+    r"(?:^|[\s,!.?\"'—–\-])(?:നന്ദി|സന്തോഷം|കൂട്ടുകാരെ|കൂട്ടുകാരേ|സ്വാഗതം)(?:$|[\s,!.?\"'—–\-])"
+)
+THIRD_PARTY_CHANNELS_RE = re.compile(
+    r"(?:\b(?:nasaspaceflight|nsf|labpadre|lab\s+padre|everyday\s+astronaut|tim\s+dodd|"
+    r"marcus\s+house|scott\s+manley|what\s+about\s+it)\b|"
+    r"എൻ\s?എസ്\s?എഫ്|നാസാ?\s?സ്പേസ്ഫ്ലൈറ്റ്|ലാബ്\s?പാഡ്രെ|എവരിഡേ\s?ആസ്ട്രോനോട്ട്)",
+    re.I,
+)
+GENERIC_TITLE_RE = re.compile(
+    r"(?:^\s*(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|"
+    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{1,2})\b|"
+    r"\b(?:daily\s+tech\s+news|tech\s+update|2[- ]?minute\s+bulletin|news\s+bulletin|"
+    r"today'?s\s+tech\s+news|tech\s+news\s+update)\b)",
+    re.I,
+)
+
+
 def _check_spoken(text: str, facts: str, name: str, on_screen: bool = False) -> str:
     """The checked text as the voice gets it, with model numbers and technical data in English words.
     on_screen=True is for headlines, which are read by people and keep English names."""
@@ -452,6 +479,10 @@ def _check_spoken(text: str, facts: str, name: str, on_screen: bool = False) -> 
     english = re.findall(r"[A-Za-z][A-Za-z0-9-]*", text)
     if english and not on_screen:
         raise ValueError(f"{name}: write these words in Malayalam letters: {english}")
+    if THIRD_PARTY_CHANNELS_RE.search(text):
+        raise ValueError(f"{name}: third-party YouTube channel/creator names are strictly forbidden")
+    if not on_screen and BANNED_FILLERS_RE.search(text):
+        raise ValueError(f"{name}: avoid repetitive filler words (കൂട്ടുകാരെ, നന്ദി, സന്തോഷം, സ്വാഗതം)")
     if not on_screen:
         text = to_digits(text, facts)
     invented = _numbers(text) - allowed_numbers(facts)
@@ -559,7 +590,11 @@ def _check_title(title: str) -> str:
     title = re.sub(r"[<>#]", "", _clean(title))
     if not 5 <= len(title) <= TITLE_LENGTH:
         raise ValueError(f"the title has {len(title)} characters, at most {TITLE_LENGTH} are allowed: "
-                         "the English name and 2 or 3 Malayalam words")
+                         "lead with the breaking hook in the first 50 characters")
+    if GENERIC_TITLE_RE.search(title):
+        raise ValueError("title cannot use generic labels (Daily Tech News, Tech Update, 2-Minute Bulletin) or leading dates")
+    if THIRD_PARTY_CHANNELS_RE.search(title):
+        raise ValueError("title cannot mention third-party YouTube channels or creators")
     if not re.search("[A-Za-z]{2}", title) or not re.search(r"[\u0d00-\u0d7f]", title):
         raise ValueError("the title needs English search words and a Malayalam phrase")
     return title

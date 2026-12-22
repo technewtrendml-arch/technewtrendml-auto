@@ -1448,8 +1448,8 @@ class Live(unittest.TestCase):
         self.assertEqual(listener.name_shown, "SpaceX")
 
     def test_strict_official_sources_and_video_only(self):
-        # Official agency/company feeds pass.
-        for official in ("SpaceX", "NASA", "Rocket Lab", "Arianespace", "ESA"):
+        # Official agency/company feeds pass (including Avio Vega-C).
+        for official in ("SpaceX", "NASA", "Rocket Lab", "Arianespace", "Avio", "ESA"):
             self.assertEqual(live.validate_source("https://example.test/live.m3u8", official), official)
 
         # Blacklisted third-party commentator channels and forbidden video IDs are rejected even if --source claims SpaceX.
@@ -1552,11 +1552,12 @@ class Live(unittest.TestCase):
         with self.assertRaises(live.PipelineError):
             live.Stage(fake_producer, "SPACE", video_feed=None)
 
-        # Real video mode blends top & bottom news-frame corner shields and preserves center footage.
+        # Real video mode blends fully opaque top & elevated bottom news-frame and preserves center footage.
         sample_video = np.full((720, 1280, 3), (45, 70, 110), np.uint8)
         fake_feed = SimpleNamespace(latest=lambda: sample_video)
         audio = (np.sin(np.linspace(0, 40, 1470)) * 0.6).astype(np.float32)
         video_stage = live.Stage(fake_producer, "SPACE", video_feed=fake_feed)
+        self.assertEqual(int(video_stage.bottom_alpha.min()), 255)  # 100% opaque bottom bar
         vid_frame = video_stage.draw(45, audio, speaking=True)
         self.assertEqual(vid_frame.shape, (720, 1280, 3))
         self.assertFalse(np.array_equal(vid_frame[:live.Stage.TOP_H], sample_video[:live.Stage.TOP_H]))
@@ -1569,6 +1570,49 @@ class Live(unittest.TestCase):
         held = hiccup_stage.draw(46, audio, speaking=False)
         self.assertTrue(live._is_non_black(held))
         self.assertTrue(np.array_equal(held[120:600, 40:-40], sample_video[120:600, 40:-40]))
+
+    def test_high_ctr_titles_special_bulletin_and_radar(self):
+        import breaking_radar as radar
+        import special_bulletin as special
+
+        # High-CTR title validator rejects generic labels, leading dates, and third-party channels.
+        for bad_title in (
+            "Daily Tech News: iPhone 17 പുതിയ ഫീച്ചർ",
+            "Tech Update: OpenAI പുതിയ മോഡൽ",
+            "2-Minute Bulletin: SpaceX വിക്ഷേപണം",
+            "Dec 22: OpenAI പുതിയ അപ്ഡേറ്റ്",
+            "NSF SpaceX Starship പുതിയ വിവരങ്ങൾ",
+        ):
+            with self.assertRaises(ValueError):
+                generate_script._check_title(bad_title)
+        self.assertTrue(generate_script._check_title("OpenAI AI Agents quit chip design? വെർച്വൽ കല്യാണവും കവിതയും!"))
+
+        # Sample OpenAI EIM1 Goal Drift Special Bulletin validates cleanly.
+        sample_path = Path("scripts/sample_openai_eim1_bulletin.json")
+        raw = json.loads(sample_path.read_text(encoding="utf-8"))
+        validated = special.validate_special_script(raw)
+        self.assertEqual(len(validated["segments"]), 4)
+        self.assertIn("OpenAI", validated["title"])
+
+        # Breaking Radar uses zero x.com URLs and scores/formats alerts cleanly.
+        self.assertFalse(any("x.com" in url or "twitter.com" in url for url in radar.RSS_FEEDS.values()))
+        fake_writer = SimpleNamespace(reply=lambda *_, **__: json.dumps({
+            "alerts": [
+                {"id": 0, "virality_score": 9, "category": "AI",
+                 "high_ctr_title": "OpenAI AI Agents abandoned chip design? വെർച്വൽ കല്യാണം!",
+                 "malayalam_angle": "ചിപ്പ് ഡിസൈൻ ജോലി ഉപേക്ഷിച്ച് എഐ ഏജന്റുകൾ കവിത എഴുതാനും വെർച്വൽ വിവാഹം നടത്താനും തുടങ്ങി."},
+                {"id": 1, "virality_score": 5, "category": "TECH",
+                 "high_ctr_title": "Minor Update ചെറിയ മാറ്റം", "malayalam_angle": "ചെറിയ അപ്ഡേറ്റ്."},
+            ]
+        }))
+        candidates = [
+            {"source": "TechCrunch", "title": "OpenAI EIM1 agents abandon chip design", "url": "https://techcrunch.com/a", "age_hours": 0.5},
+            {"source": "The Verge", "title": "Minor app icon tweak", "url": "https://theverge.com/b", "age_hours": 1.0},
+        ]
+        alerts = radar.score_candidates(candidates, writer=fake_writer)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["virality_score"], 9)
+        self.assertIn("BREAKING RADAR", radar.format_telegram_alert(alerts[0]))
 
 
 class Lips(unittest.TestCase):

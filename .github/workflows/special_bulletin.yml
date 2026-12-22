@@ -1,0 +1,61 @@
+name: Special Bulletin (Avatar + B-Roll)
+
+# Non-live standalone Special Bulletin pipeline (normal YouTube video or Short — NOT a live stream).
+# Renders foreground corner news avatar over muted, logo-cropped B-roll inside our 100% opaque
+# @technewtrendml news overlay with ml-IN-Chirp3-HD-Puck Malayalam audio.
+on:
+  workflow_dispatch:
+    inputs:
+      script_path:
+        description: Path to Special Bulletin JSON script
+        type: string
+        default: "scripts/sample_openai_eim1_bulletin.json"
+      format:
+        description: Video aspect ratio (wide 16:9 or short 9:16)
+        type: choice
+        options: [wide, short]
+        default: wide
+      upload:
+        description: Upload rendered Special Bulletin to YouTube (normal video/Short, NOT live)
+        type: boolean
+        default: false
+
+jobs:
+  special_bulletin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GCP_TTS_SA_JSON: ${{ secrets.GCP_TTS_SA_JSON }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+      YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'public' }}
+      SHOW_SUBTITLES: ${{ vars.SHOW_SUBTITLES || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Keep pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: pip-${{ runner.os }}-
+      - name: Keep fonts
+        uses: actions/cache@v4
+        with:
+          path: fonts
+          key: fonts-${{ hashFiles('captions.py') }}
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Render Special Bulletin
+        run: |
+          args=(--script "${{ inputs.script_path }}" --format "${{ inputs.format }}")
+          if [ "${{ inputs.upload }}" = "true" ]; then args+=(--upload); fi
+          python -u special_bulletin.py "${args[@]}"
+      - name: Upload Special Bulletin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: special-bulletin-${{ inputs.format }}
+          path: output/special_bulletin_${{ inputs.format }}.mp4
+          retention-days: 3

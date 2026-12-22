@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       url:
-        description: Official non-YouTube live VIDEO URL (SpaceX, NASA, Rocket Lab, Arianespace, ESA only)
+        description: Official non-YouTube live VIDEO URL (SpaceX, NASA, Rocket Lab, Arianespace, Avio, ESA only)
         type: string
         default: "https://x.com/SpaceX"
       topic:
@@ -22,7 +22,7 @@ on:
         options: [SPACE, MOBILE, AI, AUTO, CYBER, GADGETS]
         default: SPACE
       source:
-        description: Official source (SpaceX, NASA, Rocket Lab, Arianespace, ESA)
+        description: Official source (SpaceX, NASA, Rocket Lab, Arianespace, Avio, ESA)
         type: string
         default: "SpaceX"
       title:

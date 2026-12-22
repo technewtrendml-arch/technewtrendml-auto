@@ -59,6 +59,7 @@ OFFICIAL_SOURCES = {
     "NASA": ("nasa", "nasatv", "nasa+", "nasa television", "nasa goddard", "nasa kennedy", "nasajpl"),
     "Rocket Lab": ("rocket lab", "rocketlab"),
     "Arianespace": ("arianespace",),
+    "Avio": ("avio", "vega-c", "vega c"),
     "ESA": ("esa", "european space agency"),
 }
 BLOCKED_SOURCES = (
@@ -105,9 +106,20 @@ CLOSING = ("ഇന്നത്തെ തത്സമയം വിക്ഷേപ
            "ആവേശകരമായി തോന്നിയ നിമിഷം കമന്റ് ചെയ്യൂ... തുടർ അപ്ഡേറ്റുകൾക്കായി ചാനൽ സബ്സ്ക്രൈബ് ചെയ്യൂ.")
 HOLD_RECONNECT_WAIT = 15
 HOLD_COMMENT_SECONDS = 120
+QUIET_STREAK_LIMIT = 3  # speak a crisp periodic Malayalam status update after 3 consecutive quiet cycles
 HOLD_REASSURANCE = (
     "ഔദ്യോഗിക വിക്ഷേപണ ഫീഡ് താൽക്കാലിക ഹോൾഡിലാണ്... സിഗ്നൽ വീണ്ടും സജീവമാകുന്ന ഉടൻ "
     "ഏറ്റവും പുതിയ ടെലിമെട്രിയും ദൗത്യ വിവരങ്ങളും തത്സമയം മലയാളത്തിൽ പങ്കുവയ്ക്കുന്നതാണ്."
+)
+QUIET_STATUS_UPDATES = (
+    "ഔദ്യോഗിക വിക്ഷേപണ ഫീഡിൽ നിന്നുള്ള തത്സമയ ദൃശ്യങ്ങൾ തുടരുകയാണ്. നിലവിൽ ദൗത്യ സംവിധാനങ്ങൾ "
+    "സാധാരണ നിലയിൽ നിരീക്ഷിച്ചുകൊണ്ടിരിക്കുന്നു... അടുത്ത പ്രധാന അപ്ഡേറ്റ് ലഭിക്കുന്ന ഉടൻ അറിയിക്കുന്നതാണ്.",
+    "ദൗത്യത്തിന്റെ തത്സമയ ടെലിമെട്രിയും ഔദ്യോഗിക ദൃശ്യങ്ങളും ഇപ്പോൾ നിരീക്ഷിച്ചുകൊണ്ടിരിക്കുകയാണ്. "
+    "അടുത്ത നിർണ്ണായക ഘട്ടത്തിലേക്കുള്ള തയ്യാറെടുപ്പുകൾ പുരോഗമിക്കുന്നു.",
+    "ഔദ്യോഗിക കൺട്രോൾ റൂമിൽ നിന്നുള്ള പുതിയ അറിയിപ്പുകൾക്കായി കാത്തിരിക്കുകയാണ്. ദൗത്യത്തിലെ "
+    "അടുത്ത പ്രധാന നാഴികക്കല്ല് സംഭവിച്ചാലുടൻ തത്സമയം മലയാളത്തിൽ വിശദീകരിക്കുന്നതാണ്.",
+    "തത്സമയ ബഹിരാകാശ ദൃശ്യങ്ങൾ തുടരുകയാണ്... ഓരോ സാങ്കേതിക മാറ്റവും പുതിയ വിവരങ്ങളും ലഭിക്കുന്ന "
+    "നിമിഷം തന്നെ കൃത്യതയോടെ മലയാളത്തിൽ റിപ്പോർട്ട് ചെയ്യുന്നതാണ്.",
 )
 
 PROMPT = """You are the sharp, energetic and exact broadcast journalist of a Malayalam tech channel
@@ -123,7 +135,10 @@ Answer as JSON:
 - quiet: true when there is only music, applause, waiting or small talk, or nothing new.
 - comment: what the anchor says now, {low} to {high} characters of crisp, lively, journalistic
   spoken Malayalam. Your OWN words: explain what is happening right now for viewers in Kerala and
-  the Gulf, never a dry word-for-word translation. Only Malayalam letters, also for names.
+  the Gulf, never a dry word-for-word translation.
+  PURE MALAYALAM SCRIPT ONLY: Every single word MUST be in Malayalam script (zero ASCII A-Z letters,
+  zero English sentences or long English phrases — transliterate technical terms naturally into
+  Malayalam script). Applies to primary and fallback models alike.
   STRICT NO-FILLER RULE: NEVER use or repeat filler words like "നന്ദി", "സന്തോഷം", "കൂട്ടുകാരെ",
   or "സ്വാഗതം" between commentary segments or sentences. Keep transitions crisp, natural, and
   journalistic. Never say "12 മണിക്കൂർ" or "12-hour".
@@ -668,6 +683,8 @@ class Producer(threading.Thread):
     def run(self) -> None:
         self._say(self.opening_text)
         last_spoken = time.monotonic()
+        quiet_streak = 0
+        quiet_index = 0
         while not (self.listener.ended and self.listener.pieces.empty()):
             try:
                 data = self.listener.pieces.get(timeout=1)
@@ -683,13 +700,22 @@ class Producer(threading.Thread):
                 print(f"  No comment this time: {error}")
                 continue
             if comment:
+                quiet_streak = 0
                 text = comment["tts_text"]
                 self.told.append(text)
                 self._say(text, comment["display_text"])
                 last_spoken = time.monotonic()
                 print(f"  Comment ready after {time.time() - begin:.0f} s: {text[:70]}")
             else:
-                print("  Nothing new was said")
+                quiet_streak += 1
+                print(f"  Nothing new was said (quiet streak: {quiet_streak})")
+                if quiet_streak >= QUIET_STREAK_LIMIT:
+                    update = QUIET_STATUS_UPDATES[quiet_index % len(QUIET_STATUS_UPDATES)]
+                    quiet_index += 1
+                    quiet_streak = 0
+                    self._say(update)
+                    last_spoken = time.monotonic()
+                    print("  Periodic Malayalam status update queued to prevent dead air")
         self._say(CLOSING)
         self.finished = True
 
@@ -731,10 +757,12 @@ def _split_rgba(img: Image.Image) -> tuple[np.ndarray, np.ndarray]:
 
 
 class Stage:
-    """Actual live video ONLY inside our @technewtrendml 4-edge news-frame overlay (hides all outer corners)."""
+    """Actual live video ONLY inside our @technewtrendml 4-edge opaque news-frame overlay."""
 
-    TOP_H = 88
-    BOTTOM_H = 64
+    TOP_H = 84
+    BOTTOM_BAR_H = 52
+    BOTTOM_CLEARANCE = 44  # solid dark foundation under YouTube player controls so text never overlaps icons
+    BOTTOM_H = BOTTOM_BAR_H + BOTTOM_CLEARANCE
     SIDE_W = 14
 
     def __init__(self, producer: Producer, topic: str, video_feed: VideoFeed, initial_frame: np.ndarray | None = None):
@@ -752,19 +780,19 @@ class Stage:
         self.frame = self.last_video_frame
 
     def _build_top_news_frame(self) -> Image.Image:
-        """Top news-frame header covering upper corners so no external channel logos remain visible."""
+        """Fully opaque top news-frame header sealing upper corners cleanly."""
         w, h = SIZE[0], self.TOP_H
         img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
-        # Solid-to-translucent dark broadcast header + corner shields
-        draw.rectangle((0, 0, w, 74), fill=(6, 12, 26, 232))
-        draw.line([(0, 74), (w, 74)], fill=(56, 189, 248, 175), width=2)
+        # Fully opaque solid dark navy header (alpha=255) so external top-corner bugs never bleed through
+        draw.rectangle((0, 0, w, 74), fill=(6, 12, 26, 255))
+        draw.line([(0, 74), (w, 74)], fill=(56, 189, 248, 255), width=2)
         for row in range(76, h):
-            alpha = int(120 * (1.0 - (row - 76) / max(1, h - 76)))
+            alpha = int(105 * (1.0 - (row - 76) / max(1, h - 76)))
             draw.line([(0, row), (w, row)], fill=(4, 8, 18, alpha))
 
         # Top-left pulsing red LIVE pill
-        draw.rounded_rectangle((24, 16, 138, 58), radius=21, fill=(204, 20, 36, 250))
+        draw.rounded_rectangle((24, 16, 138, 58), radius=21, fill=(204, 20, 36, 255))
         draw.text((60, 23), "LIVE", font=_ui_font(21), fill=(255, 255, 255, 255))
 
         # Bold mission title next to LIVE
@@ -780,28 +808,29 @@ class Stage:
         hx1 = w - 24
         hx0 = hx1 - hw - 102
         draw.rounded_rectangle((hx0, 16, hx1, 58), radius=21,
-                               fill=(12, 26, 52, 245), outline=(56, 189, 248, 185), width=2)
+                               fill=(12, 26, 52, 255), outline=(56, 189, 248, 220), width=2)
         draw.text((hx0 + 18, 25), handle, font=f_handle, fill=(224, 242, 254, 255))
         return img
 
     def _build_bottom_news_frame(self) -> Image.Image:
-        """Sleek lower news-frame bar covering bottom-left/bottom-right watermarks and tickers."""
+        """Fully opaque bottom news-frame bar elevated above YouTube player controls & timestamps."""
         w, h = SIZE[0], self.BOTTOM_H
         img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
-        for row in range(0, 10):
-            alpha = int(115 * (row / 10))
-            draw.line([(0, row), (w, row)], fill=(4, 8, 18, alpha))
-        draw.rectangle((0, 10, w, h), fill=(6, 12, 26, 236))
-        draw.line([(0, 10), (w, 10)], fill=(56, 189, 248, 165), width=2)
+        # Solid 100% opaque ticker band at top of bottom zone (clearly above YouTube's bottom player bar)
+        draw.rectangle((0, 0, w, self.BOTTOM_BAR_H), fill=(6, 12, 26, 255))
+        draw.line([(0, 0), (w, 0)], fill=(56, 189, 248, 255), width=2)
+        draw.line([(0, self.BOTTOM_BAR_H - 1), (w, self.BOTTOM_BAR_H - 1)], fill=(30, 58, 102, 255), width=1)
+        # Solid 100% opaque lower clearance strip underneath for YouTube player icons/timestamps
+        draw.rectangle((0, self.BOTTOM_BAR_H, w, h), fill=(4, 8, 18, 255))
 
         f_left = _ui_font(18)
         left_text = f"OFFICIAL FEED: {self.source_label.upper()}   •   MALAYALAM LIVE COMMENTARY"
-        draw.text((28, 25), left_text, font=f_left, fill=(226, 232, 240, 250))
+        draw.text((28, 14), left_text, font=f_left, fill=(241, 245, 249, 255))
 
         right_text = "@technewtrendml   •   SUBSCRIBE FOR LIVE LAUNCHES"
         rb = draw.textbbox((0, 0), right_text, font=f_left)
-        draw.text((w - (rb[2] - rb[0]) - 28, 25), right_text, font=f_left, fill=(125, 211, 252, 245))
+        draw.text((w - (rb[2] - rb[0]) - 28, 14), right_text, font=f_left, fill=(125, 211, 252, 255))
         return img
 
     def _update_voice_meter(self, number: int, audio: np.ndarray, speaking: bool) -> None:

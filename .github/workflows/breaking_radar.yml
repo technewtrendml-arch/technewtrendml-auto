@@ -1,0 +1,53 @@
+name: 24/7 Breaking Tech News Radar
+
+# Ultra-lightweight (< ~35s) breaking tech/AI/space scanner running every 30 minutes.
+# Safe RSS/API sources only (Reuters, The Verge, TechCrunch, Axios, Hacker News API, Google News,
+# OpenAI/Google/NASA/SpaceX feeds) — ZERO x.com scraping.
+# Scores headlines with Gemini and immediately pings @technewtrendml_bot on Telegram for top alerts.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Dry-run validation without sending Telegram alerts
+        type: boolean
+        default: false
+
+concurrency:
+  group: breaking-tech-radar
+  cancel-in-progress: true
+
+jobs:
+  radar:
+    if: github.event_name == 'workflow_dispatch' || vars.BREAKING_RADAR != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cache lightweight radar dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-radar-${{ runner.os }}-v1
+      - name: Restore deduplication state
+        uses: actions/cache@v4
+        with:
+          path: radar_breaking_state.json
+          key: breaking-radar-${{ github.run_id }}
+          restore-keys: breaking-radar-
+      - name: Install lightweight packages only
+        run: pip install -q requests feedparser google-genai pydantic python-dotenv
+      - name: Scan breaking tech feeds & alert Telegram
+        run: |
+          args=()
+          if [ "${{ inputs.dry_run }}" = "true" ]; then args+=(--dry-run); fi
+          python -u breaking_radar.py "${args[@]}"
