@@ -44,6 +44,7 @@ from generate_script import (GROQ_MODEL, GROQ_URL, Name, Writer, _clean, _json_o
 from screen_text import spoken_pieces, to_screen
 from spoken import amounts_in_words
 from soundtrack import BED_LEVEL, DUCKED_LEVEL, _decode, loop_music, theme_file, trim_theme
+from ticker_bar import RollingTicker
 
 # topic: (category of the channel, default subject label)
 TOPICS = {
@@ -775,6 +776,10 @@ class Stage:
         self.source_label = studio.english_only(producer.source, topic) or topic
         self.top_rgb, self.top_alpha = _split_rgba(self._build_top_news_frame())
         self.bottom_rgb, self.bottom_alpha = _split_rgba(self._build_bottom_news_frame())
+        self.ticker = RollingTicker(
+            SIZE[0], bar_height=self.BOTTOM_BAR_H, clearance=self.BOTTOM_CLEARANCE,
+            include_deals=True, fps=FPS,
+        )
         self.mini_bars = np.full(8, 0.14, np.float32)
         self.last_video_frame = initial_frame.copy() if initial_frame is not None else None
         self.frame = self.last_video_frame
@@ -858,7 +863,7 @@ class Stage:
         patch[mask] = (255, val, val)
 
     def draw(self, number: int, audio: np.ndarray, speaking: bool,
-             overlay: Image.Image | None = None) -> np.ndarray:
+             overlay: Image.Image | None = None, force_ticker_mode: str = "") -> np.ndarray:
         self._update_voice_meter(number, audio, speaking)
         live_video = self.video_feed.latest() if self.video_feed else None
         if live_video is not None:
@@ -868,7 +873,8 @@ class Stage:
 
         frame = self.last_video_frame.copy()
         _blend_band(frame, 0, self.TOP_H, self.top_rgb, self.top_alpha)
-        _blend_band(frame, SIZE[1] - self.BOTTOM_H, SIZE[1], self.bottom_rgb, self.bottom_alpha)
+        # 100% solid opaque elevated rolling bottom ticker (Sponsorship / active Deals)
+        frame[SIZE[1] - self.BOTTOM_H:] = self.ticker.render(number, force_mode=force_ticker_mode)
         # Subtle left/right edge frame borders so all 4 outer edges are sealed cleanly inside @technewtrendml.
         frame[self.TOP_H:SIZE[1] - self.BOTTOM_H, :self.SIDE_W] = (6, 12, 26)
         frame[self.TOP_H:SIZE[1] - self.BOTTOM_H, SIZE[0] - self.SIDE_W:] = (6, 12, 26)

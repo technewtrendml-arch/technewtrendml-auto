@@ -66,6 +66,19 @@ def published_message(mode: str, title: str, links: list[str], privacy: str = "p
     return f"✅ @technewtrendml published ({mode}, {privacy})\n{title}\n{where}"
 
 
+def crosspost_status_message(mode: str, title: str, published: dict[str, str],
+                             failed: dict[str, str] | None = None,
+                             privacy: str = "public") -> str:
+    """Explicit per-platform YouTube Short / Instagram Reel confirmation & failure alert."""
+    lines = [f"📢 @technewtrendml Cross-Post Status ({mode}, {privacy})", title]
+    for label, url in (published or {}).items():
+        suffix = f": {url}" if url else ""
+        lines.append(f"✅ {label} Published{suffix}")
+    for label, reason in (failed or {}).items():
+        lines.append(f"❌ {label} Upload Failed: {str(reason)[:300]}")
+    return "\n".join(lines)
+
+
 def failure_message(mode: str, reason: str) -> str:
     return f"❌ @technewtrendml failed ({mode})\n{str(reason)[:500]}"
 

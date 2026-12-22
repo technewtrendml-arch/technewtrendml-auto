@@ -1594,25 +1594,62 @@ class Live(unittest.TestCase):
         self.assertEqual(len(validated["segments"]), 4)
         self.assertIn("OpenAI", validated["title"])
 
-        # Breaking Radar uses zero x.com URLs and scores/formats alerts cleanly.
+        # Breaking Radar covers all 8 verticals with zero x.com URLs and extracts verified deals.
+        self.assertGreaterEqual(len(radar.RSS_FEEDS), 20)
         self.assertFalse(any("x.com" in url or "twitter.com" in url for url in radar.RSS_FEEDS.values()))
         fake_writer = SimpleNamespace(reply=lambda *_, **__: json.dumps({
             "alerts": [
-                {"id": 0, "virality_score": 9, "category": "AI",
-                 "high_ctr_title": "OpenAI AI Agents abandoned chip design? വെർച്വൽ കല്യാണം!",
+                {"id": 0, "virality_score": 9, "category": "AI_TECH",
+                 "high_ctr_title": "OpenAI AI Agents quit chip design? വെർച്വൽ കല്യാണം!",
                  "malayalam_angle": "ചിപ്പ് ഡിസൈൻ ജോലി ഉപേക്ഷിച്ച് എഐ ഏജന്റുകൾ കവിത എഴുതാനും വെർച്വൽ വിവാഹം നടത്താനും തുടങ്ങി."},
-                {"id": 1, "virality_score": 5, "category": "TECH",
+                {"id": 1, "virality_score": 5, "category": "AI_TECH",
                  "high_ctr_title": "Minor Update ചെറിയ മാറ്റം", "malayalam_angle": "ചെറിയ അപ്ഡേറ്റ്."},
-            ]
+            ],
+            "verified_deals": [
+                {"id": 0, "product": "OnePlus Nord CE 5", "price_inr": "22999", "store": "Amazon India", "category": "smartphone"},
+            ],
         }))
         candidates = [
             {"source": "TechCrunch", "title": "OpenAI EIM1 agents abandon chip design", "url": "https://techcrunch.com/a", "age_hours": 0.5},
             {"source": "The Verge", "title": "Minor app icon tweak", "url": "https://theverge.com/b", "age_hours": 1.0},
         ]
-        alerts = radar.score_candidates(candidates, writer=fake_writer)
+        alerts, deals = radar.score_candidates(candidates, writer=fake_writer)
         self.assertEqual(len(alerts), 1)
+        self.assertEqual(len(deals), 1)
         self.assertEqual(alerts[0]["virality_score"], 9)
         self.assertIn("BREAKING RADAR", radar.format_telegram_alert(alerts[0]))
+
+        # Deals cache filters expired/spam/unknown-store items and RollingTicker renders both modes cleanly.
+        import ticker_bar
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 22, 13, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "deals_ticker.json"
+            saved = ticker_bar.save_deals([
+                {"product": "OnePlus Nord CE 5", "price_inr": "22999", "store": "Amazon India", "category": "smartphone",
+                 "expires_at": (now + timedelta(hours=6)).isoformat()},
+                {"product": "Expired Phone", "price_inr": "19999", "store": "Flipkart", "category": "smartphone",
+                 "expires_at": (now - timedelta(hours=1)).isoformat()},
+                {"product": "95% off MRP scam fake buds", "price_inr": "599", "store": "Amazon India", "category": "earbuds",
+                 "expires_at": (now + timedelta(hours=6)).isoformat()},
+                {"product": "Random Store Phone", "price_inr": "15999", "store": "UnknownMart", "category": "smartphone",
+                 "expires_at": (now + timedelta(hours=6)).isoformat()},
+            ], path=cache, now=now)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0]["price_inr"], "22,999")
+            self.assertEqual(len(ticker_bar.load_active_deals(cache, now=now)), 1)
+            self.assertEqual(len(ticker_bar.load_active_deals(cache, now=now + timedelta(hours=7))), 0)
+            tk = ticker_bar.RollingTicker(1280, bar_height=52, clearance=44, include_deals=True, deals_path=cache)
+            self.assertEqual(tk.render(10, force_mode="sponsor").shape, (96, 1280, 3))
+
+        # Cross-posting Telegram confirmation & failure alerts are explicit per platform.
+        msg = telegram.crosspost_status_message(
+            "short", "OpenAI AI Agents quit chip design?",
+            {"YouTube Short": "https://youtube.com/shorts/abc"},
+            {"Instagram Reel": "token expired"},
+        )
+        self.assertIn("✅ YouTube Short Published", msg)
+        self.assertIn("❌ Instagram Reel Upload Failed", msg)
 
 
 class Lips(unittest.TestCase):

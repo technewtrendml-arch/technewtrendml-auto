@@ -160,8 +160,12 @@ def main() -> int:
             telegram.send(telegram.failure_message(options.mode, str(error)))
         return 1
     failed, posted, links, upload_errors = False, False, [], []
+    published_map, failed_map = {}, {}
     for name in names:
         for platform, upload in UPLOADS[name].items():
+            label = ("YouTube Short" if (platform == "YouTube" and name == "reel")
+                     else "YouTube Bulletin" if platform == "YouTube"
+                     else "Instagram Reel")
             if platform not in platforms:
                 print(f"The {name} is not uploaded to {platform}: not connected or over its limit.")
                 continue
@@ -169,21 +173,26 @@ def main() -> int:
                 link = upload(script, options.dry_run)
                 posted = True
                 links += [link] if link else []
+                published_map[label] = link or ""
+                print(f"✅ {label} Published" + (f": {link}" if link else ""))
             except PipelineError as error:
-                print(f"ERROR ({name}, {platform}): {error}", file=sys.stderr)
+                print(f"❌ {label} Upload Failed: {error}", file=sys.stderr)
                 upload_errors.append(f"{platform} ({name}): {error}")
+                failed_map[label] = str(error)
                 failed = True
     if not options.dry_run and telegram.connected():
         if watching and posted:
             story = script["stories"][0]
             telegram.send(telegram.breaking_message(story, links, find_stream(story)))
-        elif posted:
+            if failed_map:
+                telegram.send(telegram.crosspost_status_message(options.mode, story["title"], published_map, failed_map))
+        elif published_map or failed_map:
             title = next((script[SCRIPT_KEYS[n]].get("title", "") for n in names if SCRIPT_KEYS[n] in script),
                          script["stories"][0]["title"])
             privacy = setting("YOUTUBE_PRIVACY", False) or "public"
-            telegram.send(telegram.published_message(options.mode, title, links, privacy))
-        if upload_errors:
-            telegram.send(telegram.failure_message(options.mode, "; ".join(upload_errors)))
+            telegram.send(telegram.crosspost_status_message(
+                options.mode, title, published_map, failed_map, privacy,
+            ))
     return int(failed)
 
 

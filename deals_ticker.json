@@ -1,0 +1,28 @@
+{
+  "updated_at": "2026-12-22T13:00:00+00:00",
+  "stores": [
+    "Amazon India",
+    "Flipkart"
+  ],
+  "disclaimer": "വിലയ്ക്ക് മാറ്റം വരാം",
+  "deals": [
+    {
+      "product": "OnePlus Nord CE 5 5G",
+      "price_inr": "22,999",
+      "store": "Amazon India",
+      "category": "smartphone",
+      "url": "https://www.amazon.in/",
+      "verified_at": "2026-12-22T13:00:00+00:00",
+      "expires_at": "2026-12-23T13:00:00+00:00"
+    },
+    {
+      "product": "Sony WH-1000XM5 Wireless Headphones",
+      "price_inr": "24,990",
+      "store": "Flipkart",
+      "category": "earbuds",
+      "url": "https://www.flipkart.com/",
+      "verified_at": "2026-12-22T13:00:00+00:00",
+      "expires_at": "2026-12-23T13:00:00+00:00"
+    }
+  ]
+}

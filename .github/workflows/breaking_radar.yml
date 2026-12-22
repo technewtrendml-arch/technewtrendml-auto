@@ -1,9 +1,9 @@
 name: 24/7 Breaking Tech News Radar
 
-# Ultra-lightweight (< ~35s) breaking tech/AI/space scanner running every 30 minutes.
-# Safe RSS/API sources only (Reuters, The Verge, TechCrunch, Axios, Hacker News API, Google News,
-# OpenAI/Google/NASA/SpaceX feeds) — ZERO x.com scraping.
-# Scores headlines with Gemini and immediately pings @technewtrendml_bot on Telegram for top alerts.
+# Ultra-lightweight (< ~35s) breaking tech/EV/cyber/telecom/creator/gadgets/appliances/deals scanner
+# running every 30 minutes across 24 safe RSS/Google News RSS feeds + Hacker News API (0 x.com).
+# Scores headlines with Gemini, updates deals_ticker.json (Amazon India & Flipkart), and alerts
+# @technewtrendml_bot on Telegram immediately for top breaking stories (>= 8/10).
 on:
   schedule:
     - cron: "*/30 * * * *"
@@ -38,15 +38,17 @@ jobs:
         with:
           path: ~/.cache/pip
           key: pip-radar-${{ runner.os }}-v1
-      - name: Restore deduplication state
+      - name: Restore radar deduplication & live deals cache
         uses: actions/cache@v4
         with:
-          path: radar_breaking_state.json
+          path: |
+            radar_breaking_state.json
+            deals_ticker.json
           key: breaking-radar-${{ github.run_id }}
           restore-keys: breaking-radar-
       - name: Install lightweight packages only
         run: pip install -q requests feedparser google-genai pydantic python-dotenv
-      - name: Scan breaking tech feeds & alert Telegram
+      - name: Scan all 8 verticals & update deals cache + Telegram alerts
         run: |
           args=()
           if [ "${{ inputs.dry_run }}" = "true" ]; then args+=(--dry-run); fi

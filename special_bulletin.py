@@ -21,6 +21,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 import render_reel as studio
+import telegram_notify as telegram
+import upload_reel as instagram
 import upload_youtube as youtube
 from captions import FONT_DIR, ensure_font
 from common import OUTPUT_DIR, ROOT, WORK_DIR, PipelineError, run_ffmpeg
@@ -30,6 +32,7 @@ from generate_script import (BANNED_FILLERS_RE, GENERIC_TITLE_RE, THIRD_PARTY_CH
 from lip_sync import LEVELS, MOUTH_BOX, _face_mask, _on_face, mouth_openness, mouth_shapes
 from soundtrack import BED_LEVEL, DUCKED_LEVEL, _decode, loop_music, theme_file, trim_theme
 from spoken import amounts_in_words
+from ticker_bar import RollingTicker
 
 FPS = studio.FPS
 WIDE_SIZE = (1920, 1080)
@@ -113,14 +116,19 @@ class SpecialStage:
         self.size = WIDE_SIZE if fmt == "wide" else SHORT_SIZE
         w, h = self.size
         self.top_h = 110 if fmt == "wide" else 220
-        self.bottom_bar_h = 72 if fmt == "wide" else 110
-        self.bottom_clear = 58 if fmt == "wide" else 90
+        self.bottom_bar_h = 64 if fmt == "wide" else 74
+        # Raised cleanly above YouTube player controls (wide) and Shorts/Reels UI buttons (short)
+        self.bottom_clear = 58 if fmt == "wide" else 140
         self.bottom_h = self.bottom_bar_h + self.bottom_clear
         self.headline = headline.upper()
         self.source = source.upper()
 
         self.top_rgb, self.top_alpha = _split_rgba(self._build_top_bar())
         self.bot_rgb, self.bot_alpha = _split_rgba(self._build_bottom_bar())
+        self.ticker = RollingTicker(
+            w, bar_height=self.bottom_bar_h, clearance=self.bottom_clear,
+            include_deals=True, fps=FPS,
+        )
         self.avatar_box, self.avatar_cards = self._build_avatar_cards()
 
     def _build_top_bar(self) -> Image.Image:
@@ -207,11 +215,13 @@ class SpecialStage:
             cards.append(_split_rgba(portrait))
         return (x0, y0, card_size[0], card_size[1]), cards
 
-    def draw(self, bg_frame: np.ndarray, mouth_level: int = 0) -> np.ndarray:
+    def draw(self, bg_frame: np.ndarray, mouth_level: int = 0,
+             frame_number: int = 0, force_ticker_mode: str = "") -> np.ndarray:
         frame = bg_frame.copy()
         w, h = self.size
         _blend_region(frame, 0, 0, self.top_rgb, self.top_alpha)
-        _blend_region(frame, 0, h - self.bottom_h, self.bot_rgb, self.bot_alpha)
+        # 100% solid opaque rolling dual-mode ticker (Sponsorship & active Amazon/Flipkart deals)
+        frame[h - self.bottom_h:] = self.ticker.render(frame_number, force_mode=force_ticker_mode)
         x0, y0, _, _ = self.avatar_box
         av_rgb, av_alpha = self.avatar_cards[max(0, min(mouth_level, len(self.avatar_cards) - 1))]
         _blend_region(frame, x0, y0, av_rgb, av_alpha)
@@ -266,20 +276,22 @@ def render_special_bulletin(script_path: Path, fmt: str = "wide", broll_path: st
     out_file = OUTPUT_DIR / out_name
 
     if dry_run:
-        # Render a crisp verification preview PNG (no network TTS or upload required).
-        sample_bg = np.zeros((stage.size[1], stage.size[0], 3), np.uint8)
-        sample_bg[:, :, 0] = 16
-        sample_bg[:, :, 1] = 28
-        sample_bg[:, :, 2] = 54
+        # Render verification preview PNGs for BOTH Sponsorship ticker and active Deal ticker.
         broll_files = _select_broll_files(broll_path)
         preview_bg = SPECIAL_WORK / "dryrun_bg.jpg"
         run_ffmpeg("-ss", "1", "-i", broll_files[0], "-vframes", "1", preview_bg)
         bg = np.array(Image.open(preview_bg).convert("RGB").resize(stage.size, Image.Resampling.LANCZOS), np.uint8)
-        preview_png = SPECIAL_WORK / f"special_preview_{fmt}.png"
-        Image.fromarray(stage.draw(bg, mouth_level=LEVELS // 2)).save(preview_png)
-        print(f"DRY-RUN OK: validated '{script['title']}' ({len(script['segments'])} pure-Malayalam segments)")
-        print(f"Preview frame: {preview_png}")
-        return {"script": script, "preview": str(preview_png), "dry_run": True}
+        sponsor_png = SPECIAL_WORK / f"special_preview_{fmt}_sponsor.png"
+        Image.fromarray(stage.draw(bg, mouth_level=LEVELS // 2, frame_number=25, force_ticker_mode="sponsor")).save(sponsor_png)
+        previews = [str(sponsor_png)]
+        if stage.ticker.has_deals:
+            deal_png = SPECIAL_WORK / f"special_preview_{fmt}_deal.png"
+            Image.fromarray(stage.draw(bg, mouth_level=LEVELS // 2, frame_number=25, force_ticker_mode="deal")).save(deal_png)
+            previews.append(str(deal_png))
+        print(f"DRY-RUN OK: validated '{script['title']}' ({len(script['segments'])} pure-Malayalam segments, deals_active={stage.ticker.has_deals})")
+        for p in previews:
+            print(f"Preview frame: {p}")
+        return {"script": script, "previews": previews, "dry_run": True}
 
     # Synthesize pure Malayalam voice via Google Cloud ml-IN-Chirp3-HD-Puck
     texts = [amounts_in_words(seg["tts_text"]) for seg in script["segments"]]
@@ -324,7 +336,7 @@ def render_special_bulletin(script_path: Path, fmt: str = "wide", broll_path: st
     reader = studio._frames(broll_mp4, stage.size)
     try:
         for i in range(total_frames):
-            encoder.stdin.write(stage.draw(next(reader), int(levels[i])))
+            encoder.stdin.write(stage.draw(next(reader), int(levels[i]), frame_number=i))
     finally:
         reader.close()
         encoder.stdin.close()
@@ -332,16 +344,33 @@ def render_special_bulletin(script_path: Path, fmt: str = "wide", broll_path: st
             raise PipelineError("Special Bulletin ffmpeg encode failed")
 
     print(f"Rendered Special Bulletin: {out_file} ({total_frames / FPS:.1f}s)")
-    uploaded_url = ""
+    published, failed = {}, {}
     if upload:
-        uploaded_url = youtube.upload(
-            out_file,
-            title=script["title"],
-            description=script["description"],
-            tags=script["tags"],
-        )
-        print(f"Uploaded to YouTube: {uploaded_url}")
-    return {"script": script, "output": str(out_file), "uploaded_url": uploaded_url, "dry_run": False}
+        try:
+            yt_url = youtube.upload(
+                out_file,
+                title=script["title"],
+                description=script["description"],
+                tags=script["tags"],
+            )
+            published["YouTube Short" if fmt == "short" else "YouTube Video"] = yt_url
+            print(f"✅ {'YouTube Short' if fmt == 'short' else 'YouTube Video'} Published: {yt_url}")
+        except PipelineError as error:
+            failed["YouTube"] = str(error)
+            print(f"❌ YouTube Upload Failed: {error}", file=sys.stderr)
+        if fmt == "short" and instagram.connected():
+            try:
+                ig_url = instagram.upload_video(out_file, script["description"])
+                published["Instagram Reel"] = ig_url
+                print(f"✅ Instagram Reel Published: {ig_url}")
+            except (PipelineError, AttributeError) as error:
+                failed["Instagram Reel"] = str(error)
+                print(f"❌ Instagram Reel Upload Failed: {error}", file=sys.stderr)
+        if telegram.connected():
+            telegram.send(telegram.crosspost_status_message(
+                f"special_{fmt}", script["title"], published, failed,
+            ))
+    return {"script": script, "output": str(out_file), "published": published, "failed": failed, "dry_run": False}
 
 
 def main() -> int:
