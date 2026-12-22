@@ -28,7 +28,11 @@ on:
       title:
         description: SEO-friendly YouTube live title (English event name + Live + Malayalam Commentary)
         type: string
-        default: "SpaceX Starship Flight 16 Live | Malayalam Commentary | Watch Along"
+        default: "SpaceX Starship Flight 16 LIVE | Coast Phase & Re-entry Update | Malayalam Commentary"
+      opening:
+        description: Optional custom Malayalam opening recap script
+        type: string
+        default: ""
       every:
         description: Commentary interval in seconds (10-300)
         type: string
@@ -109,16 +113,18 @@ jobs:
           URL="${{ inputs.url || 'https://x.com/SpaceX' }}"
           TOPIC="${{ inputs.topic || 'SPACE' }}"
           SOURCE="${{ inputs.source || 'SpaceX' }}"
-          TITLE="${{ inputs.title || 'SpaceX Starship Flight 16 Live | Malayalam Commentary | Watch Along' }}"
+          TITLE="${{ inputs.title || 'SpaceX Starship Flight 16 LIVE | Coast Phase & Re-entry Update | Malayalam Commentary' }}"
+          OPENING="${{ inputs.opening }}"
           EVERY="${{ inputs.every || '20' }}"
           MINUTES="${{ inputs.minutes || '105' }}"
           TEST_MODE="${{ inputs.test || false }}"
           if [ "$TEST_MODE" != "true" ] && [ -z "$YOUTUBE_STREAM_KEY" ]; then
-            python -c "import telegram_notify as t; t.connected() and t.send('⚠️ Live Watchalong ready for SpaceX Starship Flight 16 Ship Landing, but YOUTUBE_STREAM_KEY is not set in GitHub Secrets yet. Add YOUTUBE_STREAM_KEY and tap Run workflow on Live watchalong to go live.')"
+            python -c "import telegram_notify as t; t.connected() and t.send('⚠️ Live Watchalong ready for SpaceX Starship Flight 16, but YOUTUBE_STREAM_KEY is not set in GitHub Secrets yet. Add YOUTUBE_STREAM_KEY and tap Run workflow on Live watchalong to go live.')"
             echo "YOUTUBE_STREAM_KEY secret is not configured; sent Telegram reminder."
             exit 0
           fi
           args=(--url "$URL" --topic "$TOPIC" --source "$SOURCE" --title "$TITLE" --every "$EVERY" --minutes "$MINUTES")
+          if [ -n "$OPENING" ]; then args+=(--opening "$OPENING"); fi
           if [ "$TEST_MODE" = "true" ]; then args+=(--test); fi
           python -u live_watchalong.py "${args[@]}"
       - name: Upload dry-run video artifact

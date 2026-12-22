@@ -67,7 +67,12 @@ BLOCKED_SOURCES = (
     "marcus house", "scott manley", "spaceflight now", "spaceflightnow",
     "csi starbase", "starship gazer", "cosmic perspective", "the launch pad",
     "tlp network", "next spaceflight", "ryanspace", "dasvaldez",
-    "regulatory approval check", "starbase live",
+    "regulatory approval check", "starbase live", "1ksnnkgemrk",
+)
+BANNED_THIRD_PARTY_ML = (
+    "എൻഎസ്എഫ്", "എൻ എസ് എഫ്", "നാസ സ്പേസ്ഫ്ലൈറ്റ്", "നാസാസ്പേസ്ഫ്ലൈറ്റ്",
+    "ലാബ് പാഡ്രെ", "ലാബ്പാഡ്രെ", "എവരിഡേ ആസ്ട്രോനോട്ട്", "ടിം ഡോഡ്",
+    "മാർക്കസ് ഹൗസ്", "സ്കോട്ട് മാൻലി", "സ്പേസ്ഫ്ലൈറ്റ് നൗ", "വാട്ട് എബൗട്ട് ഇറ്റ്",
 )
 BANNED_FILLERS = ("നന്ദി", "സന്തോഷം", "കൂട്ടുകാരെ", "സ്വാഗതം")
 BANNED_FILLER_RE = re.compile(r"(?:^|[\s,!.?\"'—–\-])(?:നന്ദി|സന്തോഷം|കൂട്ടുകാരെ|കൂട്ടുകാരേ|സ്വാഗതം)(?:$|[\s,!.?\"'—–\-])")
@@ -98,6 +103,12 @@ OPENING = ("ടെക് ന്യൂ ട്രെൻഡ് മലയാളം �
            "തത്സമയം മലയാളത്തിൽ കാണാം. നിങ്ങളുടെ അഭിപ്രായങ്ങൾ ലൈവ് ചാറ്റിൽ പങ്കുവയ്ക്കൂ.")
 CLOSING = ("ഇന്നത്തെ തത്സമയം വിക്ഷേപണ കവറേജ് ഇവിടെ പൂർത്തിയാവുകയാണ്. നിങ്ങൾക്ക് ഏറ്റവും "
            "ആവേശകരമായി തോന്നിയ നിമിഷം കമന്റ് ചെയ്യൂ... തുടർ അപ്ഡേറ്റുകൾക്കായി ചാനൽ സബ്സ്ക്രൈബ് ചെയ്യൂ.")
+HOLD_RECONNECT_WAIT = 15
+HOLD_COMMENT_SECONDS = 120
+HOLD_REASSURANCE = (
+    "ഔദ്യോഗിക വിക്ഷേപണ ഫീഡ് താൽക്കാലിക ഹോൾഡിലാണ്... സിഗ്നൽ വീണ്ടും സജീവമാകുന്ന ഉടൻ "
+    "ഏറ്റവും പുതിയ ടെലിമെട്രിയും ദൗത്യ വിവരങ്ങളും തത്സമയം മലയാളത്തിൽ പങ്കുവയ്ക്കുന്നതാണ്."
+)
 
 PROMPT = """You are the sharp, energetic and exact broadcast journalist of a Malayalam tech channel
 following an official live launch event together with viewers. You hear the last {seconds} seconds
@@ -116,6 +127,9 @@ Answer as JSON:
   STRICT NO-FILLER RULE: NEVER use or repeat filler words like "നന്ദി", "സന്തോഷം", "കൂട്ടുകാരെ",
   or "സ്വാഗതം" between commentary segments or sentences. Keep transitions crisp, natural, and
   journalistic. Never say "12 മണിക്കൂർ" or "12-hour".
+  ZERO THIRD-PARTY RULE: NEVER mention NASASpaceflight, NSF, LabPadre, Everyday Astronaut, or ANY
+  other YouTube channel, creator, external host name, or third-party live-chat opinion in Malayalam
+  or English. Report strictly official SpaceX/agency mission facts only.
   Numbers of models, versions, chips and spacecraft as they sound in ENGLISH, never as Malayalam
   counting words: V3 = വി ത്രീ, Ship = ഷിപ്പ്, Starship = സ്റ്റാർഷിപ്പ്, Starlink = സ്റ്റാർലിങ്ക്,
   Super Heavy = സൂപ്പർ ഹെവി, Raptor = റാപ്റ്റർ, Flight 16 = ഫ്ലൈറ്റ് സിക്സ്റ്റീൻ, OLED = ഓഎൽഇഡി,
@@ -309,26 +323,33 @@ class Listener(threading.Thread):
 
     def _listen(self) -> None:
         size, failures = self.seconds * LISTEN_RATE * 2, 0
+        self.on_hold = False
         while not self.stopping:
             self.process = self._open()
             heard_any = False
             while data := self.process.stdout.read(size):
                 heard_any = True
+                self.on_hold = False
                 if len(data) > 5 * LISTEN_RATE * 2:
                     self._keep(data)
             self.process.wait()
             if self.stopping or self.local:
                 return
-            # The line broke, or the event is over.
+            # Graceful hold/reconnect loop: never abruptly kill the broadcast if official feed pauses.
             failures = 0 if heard_any else failures + 1
-            if failures >= 5:
-                return
-            time.sleep(5)
-            self.address = self._find()
-            self.official_source = validate_source(self.url, self.requested_source, self.address)
-            self.has_video = _has_video_stream(self.address, self.url)
-            if not self.address.get("is_live") or not self.has_video:
-                return
+            self.on_hold = True
+            wait_s = min(HOLD_RECONNECT_WAIT * max(1, min(failures, 4)), 60)
+            print(f"  Official feed paused/disconnected (attempt {failures}); holding live stream & retrying in {wait_s}s")
+            time.sleep(wait_s)
+            try:
+                refreshed = self._find()
+                self.official_source = validate_source(self.url, self.requested_source, refreshed)
+                if _has_video_stream(refreshed, self.url):
+                    self.address = refreshed
+                    self.has_video = True
+            except PipelineError as error:
+                print(f"  Reconnect check waiting ({str(error)[:120]}); continuing graceful hold")
+                continue
 
     def _keep(self, data: bytes) -> None:
         while True:
@@ -406,9 +427,7 @@ class VideoFeed(threading.Thread):
             if self.stopping or self.listener.local:
                 return
             failures = 0 if got_frame else failures + 1
-            if failures >= 5:
-                return
-            time.sleep(min(3 * failures, 10) if failures else 2)
+            time.sleep(min(5 * failures, 30) if failures else 3)
 
     def wait_first_frame(self, timeout: float = FIRST_FRAME_TIMEOUT) -> np.ndarray:
         """Wait for the first real non-black launch video frame before going on air."""
@@ -441,11 +460,26 @@ def _as_wav(data: bytes) -> bytes:
 
 # ---------------------------------------------------------------- writing and speaking
 
+def _contains_third_party_mention(text: str) -> str:
+    """Return the offending third-party channel/creator name if mentioned in English or Malayalam."""
+    if not text:
+        return ""
+    for blocked in BLOCKED_SOURCES:
+        if _matches_phrase(text, blocked):
+            return blocked
+    for ml_term in BANNED_THIRD_PARTY_ML:
+        if ml_term in text:
+            return ml_term
+    return ""
+
+
 def check_comment(reply: Comment) -> tuple[dict, list[tuple[str, str]]]:
-    """Validate Malayalam commentary: enforce length, numeric grounding, and zero banned filler words."""
+    """Validate Malayalam commentary: enforce zero third-party mentions, zero banned fillers, length, and numbers."""
     if reply.quiet or not reply.comment.strip():
         return {}, []
     text = _clean(reply.comment)
+    if bad := _contains_third_party_mention(text):
+        raise ValueError(f"comment mentions forbidden third-party channel/creator ({bad})")
     if BANNED_FILLER_RE.search(text):
         raise ValueError(f"comment contains banned repetitive filler word ({', '.join(BANNED_FILLERS)})")
     if not COMMENT_LENGTH[0] * 0.5 <= len(text) <= COMMENT_LENGTH[1] * 1.3:
@@ -456,7 +490,8 @@ def check_comment(reply: Comment) -> tuple[dict, list[tuple[str, str]]]:
     facts = [(_clean(f.label)[:24], to_screen(_clean(f.value), reply.heard, pairs)[:30])
              for f in reply.facts[:4]]
     return comment, [(label, value) for label, value in facts
-                  if label and value and not _numbers(f"{label} {value}") - known]
+                  if label and value and not _numbers(f"{label} {value}") - known
+                  and not _contains_third_party_mention(f"{label} {value}")]
 
 
 class Voice:
@@ -561,9 +596,11 @@ def banner_title(title: str, topic: str = "SPACE") -> str:
 class Producer(threading.Thread):
     """Turns what was heard into finished parts: Malayalam voice, optional subtitles, and Telegram alerts."""
 
-    def __init__(self, listener: Listener, topic: str, source: str, title: str = "", notify: bool = False):
+    def __init__(self, listener: Listener, topic: str, source: str, title: str = "",
+                 notify: bool = False, opening: str = ""):
         super().__init__(daemon=True)
         self.listener, self.topic, self.source, self.notify = listener, topic, source, notify
+        self.opening_text = _clean(opening) if opening and opening.strip() else OPENING
         self.writer, self.voice, self.painter = Writer(live=True), Voice(), TextPainter()
         self.seo_title = seo_live_title(title, topic)
         self.headline = banner_title(title, topic)
@@ -629,11 +666,15 @@ class Producer(threading.Thread):
         return {}
 
     def run(self) -> None:
-        self._say(OPENING)
+        self._say(self.opening_text)
+        last_spoken = time.monotonic()
         while not (self.listener.ended and self.listener.pieces.empty()):
             try:
                 data = self.listener.pieces.get(timeout=1)
             except queue.Empty:
+                if getattr(self.listener, "on_hold", False) and (time.monotonic() - last_spoken) >= HOLD_COMMENT_SECONDS:
+                    self._say(HOLD_REASSURANCE)
+                    last_spoken = time.monotonic()
                 continue
             begin = time.time()
             try:
@@ -645,6 +686,7 @@ class Producer(threading.Thread):
                 text = comment["tts_text"]
                 self.told.append(text)
                 self._say(text, comment["display_text"])
+                last_spoken = time.monotonic()
                 print(f"  Comment ready after {time.time() - begin:.0f} s: {text[:70]}")
             else:
                 print("  Nothing new was said")
@@ -689,10 +731,11 @@ def _split_rgba(img: Image.Image) -> tuple[np.ndarray, np.ndarray]:
 
 
 class Stage:
-    """Actual live video ONLY inside our @technewtrendml news-frame overlay (hides all outer corners)."""
+    """Actual live video ONLY inside our @technewtrendml 4-edge news-frame overlay (hides all outer corners)."""
 
     TOP_H = 88
     BOTTOM_H = 64
+    SIDE_W = 14
 
     def __init__(self, producer: Producer, topic: str, video_feed: VideoFeed, initial_frame: np.ndarray | None = None):
         if video_feed is None and initial_frame is None:
@@ -797,6 +840,9 @@ class Stage:
         frame = self.last_video_frame.copy()
         _blend_band(frame, 0, self.TOP_H, self.top_rgb, self.top_alpha)
         _blend_band(frame, SIZE[1] - self.BOTTOM_H, SIZE[1], self.bottom_rgb, self.bottom_alpha)
+        # Subtle left/right edge frame borders so all 4 outer edges are sealed cleanly inside @technewtrendml.
+        frame[self.TOP_H:SIZE[1] - self.BOTTOM_H, :self.SIDE_W] = (6, 12, 26)
+        frame[self.TOP_H:SIZE[1] - self.BOTTOM_H, SIZE[0] - self.SIDE_W:] = (6, 12, 26)
 
         # Pulsing LIVE dot inside top-left red pill
         self._draw_live_dot(frame, 42, 37, number)
@@ -956,6 +1002,7 @@ def main() -> int:
     parser.add_argument("--topic", type=str.upper, choices=list(TOPICS), default="SPACE")
     parser.add_argument("--source", default="", help="official agency/company source (SpaceX, NASA, Rocket Lab, Arianespace, ESA)")
     parser.add_argument("--title", default="", help="SEO-friendly live title, e.g. SpaceX Starship Flight 16 Live | Malayalam Commentary | Watch Along")
+    parser.add_argument("--opening", default="", help="custom Malayalam opening recap spoken at stream start")
     parser.add_argument("--subject", default="", help="unused legacy flag kept for workflow compatibility")
     parser.add_argument("--every", type=int, default=LISTEN_SECONDS, help="seconds between comments (10-300)")
     parser.add_argument("--minutes", type=float, default=0, help="stop after this time")
@@ -975,7 +1022,8 @@ def main() -> int:
                             wait_live=not options.no_wait, source=options.source)
         source = listener.official_source[:40]
         print(f"2/3 Starting live video reader with logo-crop + @technewtrendml news-frame ({source})")
-        producer = Producer(listener, options.topic, source, title=options.title, notify=not options.test)
+        producer = Producer(listener, options.topic, source, title=options.title,
+                            notify=not options.test, opening=options.opening)
         print(f"  SEO Title: {producer.seo_title}")
         video_feed = VideoFeed(listener)
         video_feed.start()

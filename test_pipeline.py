@@ -1452,10 +1452,12 @@ class Live(unittest.TestCase):
         for official in ("SpaceX", "NASA", "Rocket Lab", "Arianespace", "ESA"):
             self.assertEqual(live.validate_source("https://example.test/live.m3u8", official), official)
 
-        # Blacklisted third-party commentator channels are rejected even if --source claims SpaceX.
+        # Blacklisted third-party commentator channels and forbidden video IDs are rejected even if --source claims SpaceX.
         for bad_channel in ("NASASpaceflight", "NSF", "LabPadre", "Everyday Astronaut"):
             with self.assertRaises(live.PipelineError):
                 live.validate_source("https://x.com/i/broadcasts/123", "SpaceX", {"channel": bad_channel})
+        with self.assertRaises(live.PipelineError):
+            live.validate_source("https://www.youtube.com/watch?v=1KSNNkgemrk", "SpaceX")
 
         # Non-official unknown channels are rejected.
         with self.assertRaises(live.PipelineError):
@@ -1501,7 +1503,7 @@ class Live(unittest.TestCase):
         self.assertTrue(stream.has_video)
 
     def test_banned_fillers_and_real_video_news_frame(self):
-        # Banned Malayalam filler words are rejected in live commentary validation.
+        # Banned Malayalam filler words and third-party channel mentions (English & Malayalam) are rejected.
         for filler in ("നന്ദി", "സന്തോഷം", "കൂട്ടുകാരെ", "സ്വാഗതം"):
             bad = live.Comment(
                 heard="Starship liftoff at 33 engines",
@@ -1512,6 +1514,17 @@ class Live(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 live.check_comment(bad)
+
+        for third_party in ("എൻഎസ്എഫ്", "ലാബ് പാഡ്രെ", "എവരിഡേ ആസ്ട്രോനോട്ട്"):
+            bad_tp = live.Comment(
+                heard="Starship coast phase in orbit",
+                quiet=False,
+                names=[],
+                comment=f"{third_party} റിപ്പോർട്ട് പ്രകാരം സ്റ്റാർഷിപ്പ് ഇപ്പോൾ ഓർബിറ്റൽ കോസ്റ്റ് ഫേസിലൂടെയാണ് സഞ്ചരിക്കുന്നത്, ഹീറ്റ് ഷീൽഡ് പരീക്ഷണം തുടരുന്നു.",
+                facts=[],
+            )
+            with self.assertRaises(ValueError):
+                live.check_comment(bad_tp)
 
         # Clean journalistic Malayalam commentary passes.
         good = live.Comment(
@@ -1548,13 +1561,14 @@ class Live(unittest.TestCase):
         self.assertEqual(vid_frame.shape, (720, 1280, 3))
         self.assertFalse(np.array_equal(vid_frame[:live.Stage.TOP_H], sample_video[:live.Stage.TOP_H]))
         self.assertFalse(np.array_equal(vid_frame[-live.Stage.BOTTOM_H:], sample_video[-live.Stage.BOTTOM_H:]))
-        self.assertTrue(np.array_equal(vid_frame[120:600], sample_video[120:600]))
+        self.assertFalse(np.array_equal(vid_frame[120:600, :live.Stage.SIDE_W], sample_video[120:600, :live.Stage.SIDE_W]))
+        self.assertTrue(np.array_equal(vid_frame[120:600, 40:-40], sample_video[120:600, 40:-40]))
 
         # Holds last real video frame during momentary hiccup (never black or dark dashboard).
         hiccup_stage = live.Stage(fake_producer, "SPACE", video_feed=SimpleNamespace(latest=lambda: None), initial_frame=sample_video)
         held = hiccup_stage.draw(46, audio, speaking=False)
         self.assertTrue(live._is_non_black(held))
-        self.assertTrue(np.array_equal(held[120:600], sample_video[120:600]))
+        self.assertTrue(np.array_equal(held[120:600, 40:-40], sample_video[120:600, 40:-40]))
 
 
 class Lips(unittest.TestCase):
