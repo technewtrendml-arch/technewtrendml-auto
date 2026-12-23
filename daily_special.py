@@ -321,11 +321,15 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
 
     OUTPUT_DIR.mkdir(exist_ok=True)
     out_file = OUTPUT_DIR / f"daily_special_{day_key}_{fmt}.mp4"
+    tts_dir = DAILY_WORK / f"{day_key}_tts"
+    tts_dir.mkdir(parents=True, exist_ok=True)
+    texts = [amounts_in_words(seg["tts_text"]) for seg in script["segments"]]
+    raw_wavs = qg.retry_with_backoff(
+        lambda _: cloud_voice(texts, tts_dir),
+        attempts=3, label=f"tts_{day_key}", notify_on_fail=False,
+    )
     voice_chunks = []
-    for idx, seg in enumerate(script["segments"]):
-        wav = DAILY_WORK / f"{day_key}_seg_{idx}.wav"
-        spoken = amounts_in_words(seg["tts_text"])
-        qg.retry_with_backoff(lambda _: cloud_voice(spoken, wav), attempts=3, label=f"tts_{day_key}_{idx}", notify_on_fail=False)
+    for wav in raw_wavs:
         voice_chunks.append(_decode(wav, 1))
         voice_chunks.append(np.zeros(int(SAMPLE_RATE * 0.35), np.float32))
     full_voice = np.concatenate(voice_chunks)
