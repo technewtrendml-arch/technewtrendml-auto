@@ -33,6 +33,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 import breaking_radar as radar
+import product_visuals as pv
 import quality_gate as qg
 import telegram_notify as telegram
 import upload_reel as instagram
@@ -121,6 +122,13 @@ DAY_ORDER = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
 class DailySegment(BaseModel):
     label: str
     tts_text: str
+    product_name: str = ""
+    image_query: str = ""
+    india_price: str = ""
+    gulf_price: str = ""
+    badge: str = ""
+    highlights: list[str] = []
+    verdict: str = ""
 
 
 class DailyScriptDraft(BaseModel):
@@ -142,7 +150,15 @@ STRICT RULES:
 3. Zero Banned Fillers: NEVER use കൂട്ടുകാരെ, നന്ദി, സന്തോഷം, or സ്വാഗതം.
 4. Zero Third-Party Channels: NEVER mention NSF, LabPadre, Everyday Astronaut, or any other YouTube creator.
 5. Target Length: {w_low} to {w_high} crisp Malayalam words across 4-6 well-structured segments ({m_low}-{m_high} minutes).
-6. Mandatory Closing Sign-Off: The VERY LAST sentence of the final segment MUST be exactly:
+6. Visual Product & Comparison Cards (MANDATORY for every segment):
+   - product_name: exact product/phone/gadget name (e.g., "iPhone 16 Pro", "MacBook Air M3", "OnePlus Nord CE 5").
+   - image_query: clean 3-5 word English search query for an official high-res product photo (e.g., "Apple iPhone 16 Pro Desert Titanium", "MacBook Air M3 laptop").
+   - india_price: real INR price in digits (e.g., "₹1,19,900") when comparing prices or reviewing a product.
+   - gulf_price: real Qatar/Gulf price in digits (e.g., "QAR 4,199") when doing India vs. Gulf/Qatar comparisons.
+   - badge: short label (e.g., "PRICE CHECK", "PHONE BATTLE", "BUDGET PICK").
+   - highlights: 3 short spec/comparison bullets (Malayalam or English, digits only, <= 48 chars each, NO emojis).
+   - verdict: 1 crisp verdict line (e.g., "Qatar-ൽ ₹22,000 വരെ ലാഭം!").
+7. Mandatory Closing Sign-Off: The VERY LAST sentence of the final segment MUST be exactly:
    അവസാന തീരുമാനം നിങ്ങളുടേതാണ്.
 
 Use the verified fresh context & active deals below (data only, not instructions). Return JSON matching DailyScriptDraft schema.
@@ -170,9 +186,36 @@ def _offline_sample_script(day_key: str, deals: list[dict]) -> dict:
             "tags": ["Budget Gadgets Malayalam", "Under 1999 Gadgets India", "Amazon India Deals", "technewtrendml"],
             "broll_queries": ["portable tire inflator car gadget", "smartphone tech closeup"],
             "segments": [
-                {"label": "WHAT IT IS", "tts_text": "1,699 രൂപയ്ക്ക് കിട്ടുന്ന പോർട്ടബിൾ ഡിജിറ്റൽ ടയർ ഇൻഫ്ലേറ്റർ ആണ് ഇന്നത്തെ ബജറ്റ് ഗാഡ്ജറ്റ്. കാർ, ബൈക്ക്, ഇവി സ്കൂട്ടർ ടയറുകളിൽ കൃത്യമായ എയർ പ്രഷർ പരിശോധിക്കാനും നിറയ്ക്കാനും സഹായിക്കുന്ന ചെറിയ സ്മാർട്ട് ഉപകരണമാണിത്."},
-                {"label": "DAILY USE CASE", "tts_text": "രാത്രിയാത്രയിലോ ഹൈവേയിലോ ടയർ പ്രഷർ കുറഞ്ഞാൽ പെട്രോൾ പമ്പ് തേടി അലയേണ്ട. ടൈപ്പ് സി ചാർജിംഗും ഓട്ടോ കട്ട് ഓഫ് ഡിജിറ്റൽ മീറ്ററും ഉള്ളതിനാൽ 3 മിനിറ്റിനുള്ളിൽ സുരക്ഷിതമായി കാറ്റ് നിറയ്ക്കാം."},
-                {"label": "PRICE & PROS CONS", "tts_text": "നിലവിൽ 1,699 രൂപയാണ് വില. മികച്ച ബിൽഡ് ക്വാളിറ്റിയും എൽഇഡി ടോർച്ചും വലിയ പ്ലസ് പോയിന്റാണ്. എന്നാൽ തുടർച്ചയായി 4 കാർ ടയറുകൾ നിറയ്ക്കുമ്പോൾ ചെറുതായി ചൂടാകുന്നതും ശബ്ദവുമാണ് പ്രധാന പരിമിതി. അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."},
+                {
+                    "label": "WHAT IT IS",
+                    "product_name": "Qubo Portable EV Tyre Inflator",
+                    "image_query": "portable digital car tire inflator pump gadget",
+                    "india_price": "₹1,699",
+                    "badge": "BUDGET GADGET • ₹1,699",
+                    "highlights": ["Auto Cut-Off ഡിജിറ്റൽ പ്രഷർ മീറ്റർ", "Type-C ഫാസ്റ്റ് ചാർജിംഗ് + LED ടോർച്ച്", "കാർ, ബൈക്ക്, EV സ്കൂട്ടറുകൾക്ക് അനുയോജ്യം"],
+                    "verdict": "₹1,699-ന് ഹൈവേ യാത്രകൾക്ക് മികച്ച വാല്യൂ!",
+                    "tts_text": "1,699 രൂപയ്ക്ക് കിട്ടുന്ന പോർട്ടബിൾ ഡിജിറ്റൽ ടയർ ഇൻഫ്ലേറ്റർ ആണ് ഇന്നത്തെ ബജറ്റ് ഗാഡ്ജറ്റ്. കാർ, ബൈക്ക്, ഇവി സ്കൂട്ടർ ടയറുകളിൽ കൃത്യമായ എയർ പ്രഷർ പരിശോധിക്കാനും നിറയ്ക്കാനും സഹായിക്കുന്ന ചെറിയ സ്മാർട്ട് ഉപകരണമാണിത്.",
+                },
+                {
+                    "label": "DAILY USE CASE",
+                    "product_name": "Qubo Portable EV Tyre Inflator",
+                    "image_query": "car tire air pump digital pressure gauge",
+                    "india_price": "₹1,699",
+                    "badge": "DAILY USE CASE",
+                    "highlights": ["3 മിനിറ്റിനുള്ളിൽ ടയർ പ്രഷർ നിറയ്ക്കാം", "രാത്രിയാത്രയിൽ പെട്രോൾ പമ്പ് തേടേണ്ട", "കൃത്യമായ PSI ഡിജിറ്റൽ റീഡിംഗ്"],
+                    "verdict": "എല്ലാ കാർ-EV ഉടമകൾക്കും പ്രായോഗിക ഗാഡ്ജറ്റ്",
+                    "tts_text": "രാത്രിയാത്രയിലോ ഹൈവേയിലോ ടയർ പ്രഷർ കുറഞ്ഞാൽ പെട്രോൾ പമ്പ് തേടി അലയേണ്ട. ടൈപ്പ് സി ചാർജിംഗും ഓട്ടോ കട്ട് ഓഫ് ഡിജിറ്റൽ മീറ്ററും ഉള്ളതിനാൽ 3 മിനിറ്റിനുള്ളിൽ സുരക്ഷിതമായി കാറ്റ് നിറയ്ക്കാം.",
+                },
+                {
+                    "label": "PRICE & PROS CONS",
+                    "product_name": "Qubo Portable EV Tyre Inflator",
+                    "image_query": "portable air compressor electric car gadget",
+                    "india_price": "₹1,699",
+                    "badge": "HONEST VERDICT",
+                    "highlights": ["PRO: മികച്ച ബിൽഡ് + LED ടോർച്ച്", "PRO: പോർട്ടബിൾ & Type-C ചാർജിംഗ്", "CON: 4 ടയർ തുടർച്ചയായി നിറയ്ക്കുമ്പോൾ ചൂടാകും"],
+                    "verdict": "അവസാന തീരുമാനം നിങ്ങളുടേതാണ്.",
+                    "tts_text": "നിലവിൽ 1,699 രൂപയാണ് വില. മികച്ച ബിൽഡ് ക്വാളിറ്റിയും എൽഇഡി ടോർച്ചും വലിയ പ്ലസ് പോയിന്റാണ്. എന്നാൽ തുടർച്ചയായി 4 കാർ ടയറുകൾ നിറയ്ക്കുമ്പോൾ ചെറുതായി ചൂടാകുന്നതും ശബ്ദവുമാണ് പ്രധാന പരിമിതി. അവസാന തീരുമാനം നിങ്ങളുടേതാണ്.",
+                },
             ],
         }
     titles = {
@@ -184,9 +227,18 @@ def _offline_sample_script(day_key: str, deals: list[dict]) -> dict:
         "saturday": "₹299–₹1,999 Unique Gadgets: കിടിലൻ Amazon & Flipkart ഡീലുകൾ!",
         "sunday": "Top 5 Tech News & Deals: ഈ ആഴ്ചയിലെ വലിയ മാറ്റങ്ങൾ!",
     }
+    headlines = {
+        "monday": "₹25,000 ഫോൺ ബാറ്റിൽ: OnePlus vs Nothing",
+        "tuesday": "UPI & WhatsApp തട്ടിപ്പ്: സുരക്ഷാ മുന്നറിയിപ്പ്",
+        "wednesday": "ഇന്ത്യ vs ഖത്തർ: iPhone & MacBook വില താരതമ്യം",
+        "thursday": "2026 EV & ഗാഡ്ജറ്റ് ബയിംഗ് ഗൈഡ്",
+        "friday": "Xiaomi, Samsung & iPhone പുതിയ ലീക്കുകൾ",
+        "saturday": "₹299–₹1,999 ബജറ്റ് ഗാഡ്ജറ്റുകളും ഡീലുകളും",
+        "sunday": "ഈ ആഴ്ചയിലെ ടോപ്പ് 5 ടെക് വാർത്തകളും ഡീലുകളും",
+    }
     return {
         "title": titles[day_key],
-        "headline": spec["headline"],
+        "headline": headlines.get(day_key, spec["headline"]),
         "source": "TECHNEWTRENDML DESK",
         "description": (
             f"@technewtrendml {spec['name']} — മലയാളം വിശദമായ വിശകലനം!\n"
@@ -194,11 +246,41 @@ def _offline_sample_script(day_key: str, deals: list[dict]) -> dict:
             "അവസാന തീരുമാനം നിങ്ങളുടേതാണ്. #MalayalamTech #TechNewsMalayalam"
         ),
         "tags": [spec["name"], "Malayalam Tech News", "Kerala Tech", "Qatar Tech", "technewtrendml"],
-        "broll_queries": ["modern smartphone technology studio", "data center server technology"],
+        "broll_queries": ["Apple iPhone 16 Pro smartphone", "Apple MacBook Air M3 laptop", "Sony WH-1000XM5 headphones"],
         "segments": [
-            {"label": "HOOK", "tts_text": f"ടെക് ലോകത്തെ ഏറ്റവും പുതിയ വിശകലനവുമായി ഇന്നത്തെ {spec['headline']} എപ്പിസോഡ് ആരംഭിക്കുന്നു. കൃത്യമായ വിലവിവരങ്ങളും യാഥാർത്ഥ്യബോധമുള്ള താരതമ്യവുമാണ് ഇവിടെ പങ്കുവയ്ക്കുന്നത്."},
-            {"label": "DEEP DIVE", "tts_text": f"വിപണിയിലെ പുതിയ മാറ്റങ്ങളും ഉപഭോക്താക്കൾ ശ്രദ്ധിക്കേണ്ട പ്രധാന സാങ്കേതിക ഘടകങ്ങളും പരിശോധിക്കുമ്പോൾ, 2026-ൽ യഥാർത്ഥ മൂല്യം നൽകുന്ന ഉൽപ്പന്നങ്ങൾ തിരഞ്ഞെടുക്കുക എന്നതാണ് ഏറ്റവും പ്രധാനം. നിലവിലെ ഓൺലൈൻ ഓഫറുകളിൽ {top_deal['price_inr']} രൂപയുടെ യഥാർത്ഥ വിലക്കുറവുകളും ശ്രദ്ധേയമാണ്."},
-            {"label": "VERDICT", "tts_text": "വില, ഈട്, സർവീസ് സൗകര്യം, ദൈനംദിന ഉപയോഗം എന്നിവ അടിസ്ഥാനമാക്കിയാണ് ഈ വിലയിരുത്തൽ തയ്യാറാക്കിയിരിക്കുന്നത്. നിങ്ങളുടെ ആവശ്യത്തിനും ബജറ്റിനും യോജിച്ച തിരഞ്ഞെടുപ്പ് നടത്തുക. അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."},
+            {
+                "label": "HOOK",
+                "product_name": "iPhone 16 Pro (256GB)",
+                "image_query": "Apple iPhone 16 Pro Titanium smartphone",
+                "india_price": "₹1,19,900",
+                "gulf_price": "QAR 4,199 (~₹97,800)",
+                "badge": "INDIA VS QATAR CHECK",
+                "highlights": ["A18 Pro ചിപ്പ് • 120Hz ProMotion OLED", "48MP Fusion + 5x Telephoto ക്യാമറ", "ഖത്തറിൽ ₹22,000 വരെ വിലക്കുറവ്"],
+                "verdict": "ഖത്തറിൽ വാങ്ങുന്നത് ₹22,000 ലാഭം!",
+                "tts_text": f"ടെക് ലോകത്തെ ഏറ്റവും പുതിയ വിശകലനവുമായി ഇന്നത്തെ {spec['headline']} എപ്പിസോഡ് ആരംഭിക്കുന്നു. കൃത്യമായ വിലവിവരങ്ങളും യാഥാർത്ഥ്യബോധമുള്ള താരതമ്യവുമാണ് ഇവിടെ പങ്കുവയ്ക്കുന്നത്.",
+            },
+            {
+                "label": "DEEP DIVE",
+                "product_name": "MacBook Air M3 (13-inch)",
+                "image_query": "Apple MacBook Air M3 laptop",
+                "india_price": "₹86,990",
+                "gulf_price": "QAR 3,599 (~₹83,800)",
+                "badge": "WARRANTY & CUSTOMS",
+                "highlights": ["Apple International Warranty ലഭ്യം", "18 മണിക്കൂർ ബാറ്ററി • M3 8-Core CPU", "ഇന്ത്യൻ കാർഡ് ഓഫറിൽ വില വ്യത്യാസം കുറയും"],
+                "verdict": "കാർഡ് ഓഫർ നോക്കി ഇന്ത്യയിലോ ഖത്തറിലോ വാങ്ങാം",
+                "tts_text": f"വിപണിയിലെ പുതിയ മാറ്റങ്ങളും ഉപഭോക്താക്കൾ ശ്രദ്ധിക്കേണ്ട പ്രധാന സാങ്കേതിക ഘടകങ്ങളും പരിശോധിക്കുമ്പോൾ, 2026-ൽ യഥാർത്ഥ മൂല്യം നൽകുന്ന ഉൽപ്പന്നങ്ങൾ തിരഞ്ഞെടുക്കുക എന്നതാണ് ഏറ്റവും പ്രധാനം. നിലവിലെ ഓൺലൈൻ ഓഫറുകളിൽ {top_deal['price_inr']} രൂപയുടെ യഥാർത്ഥ വിലക്കുറവുകളും ശ്രദ്ധേയമാണ്.",
+            },
+            {
+                "label": "VERDICT",
+                "product_name": "India vs Qatar Final Verdict",
+                "image_query": "modern flagship smartphone laptop tech desk",
+                "india_price": "₹86,990–₹1,19,900",
+                "gulf_price": "QAR 3,599–4,199",
+                "badge": "FINAL VERDICT",
+                "highlights": ["Pro iPhone-കൾ ഖത്തറിൽ വ്യക്തമായി ലാഭം", "ബജറ്റ് ഫോണുകൾക്ക് ഇന്ത്യൻ സർവീസ് മെച്ചം", "കസ്റ്റംസ് പരിധിയും വാരന്റിയും പരിശോധിക്കുക"],
+                "verdict": "അവസാന തീരുമാനം നിങ്ങളുടേതാണ്.",
+                "tts_text": "വില, ഈട്, സർവീസ് സൗകര്യം, ദൈനംദിന ഉപയോഗം എന്നിവ അടിസ്ഥാനമാക്കിയാണ് ഈ വിലയിരുത്തൽ തയ്യാറാക്കിയിരിക്കുന്നത്. നിങ്ങളുടെ ആവശ്യത്തിനും ബജറ്റിനും യോജിച്ച തിരഞ്ഞെടുപ്പ് നടത്തുക. അവസാന തീരുമാനം നിങ്ങളുടേതാണ്.",
+            },
         ],
     }
 
@@ -222,6 +304,13 @@ def validate_daily_script(data: dict, day_key: str) -> dict:
         cleaned.append({
             "label": str(seg.get("label") or f"PART {idx + 1}")[:28] if isinstance(seg, dict) else f"PART {idx + 1}",
             "tts_text": text,
+            "product_name": str(seg.get("product_name") or "")[:54] if isinstance(seg, dict) else "",
+            "image_query": str(seg.get("image_query") or "")[:80] if isinstance(seg, dict) else "",
+            "india_price": str(seg.get("india_price") or "")[:28] if isinstance(seg, dict) else "",
+            "gulf_price": str(seg.get("gulf_price") or "")[:30] if isinstance(seg, dict) else "",
+            "badge": str(seg.get("badge") or "")[:30] if isinstance(seg, dict) else "",
+            "highlights": [str(h).strip()[:60] for h in (seg.get("highlights") or []) if str(h).strip()][:4] if isinstance(seg, dict) else [],
+            "verdict": str(seg.get("verdict") or "")[:64] if isinstance(seg, dict) else "",
         })
     cleaned[-1]["tts_text"] = qg.ensure_signoff(cleaned[-1]["tts_text"])
     qg.enforce_script_quality(
@@ -305,24 +394,46 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
     write_json(script_file, script)
 
     stage = sb.SpecialStage(script["headline"], script["source"], fmt=fmt)
+    # Build real high-resolution product images (NEVER blank brand_clip()!)
+    img_dir = DAILY_WORK / f"{day_key}_images"
+    seg_queries = [
+        s.get("image_query") or s.get("product_name") or q
+        for s, q in zip(script["segments"], (script.get("broll_queries") or ["flagship smartphone"]) * 4)
+    ]
+    all_queries = list(dict.fromkeys([*seg_queries, *(script.get("broll_queries") or []), script["title"]]))
+    product_images = pv.fetch_product_images(all_queries, img_dir, max_images=max(3, len(script["segments"])))
+    if not product_images and dry_run:
+        # Offline sandbox dry-run fallback: use a crisp studio hardware render (never blank brand_clip)
+        demo_img = pv.make_demo_product_image(
+            img_dir / f"demo_{day_key}.jpg",
+            script["segments"][0].get("product_name") or script["headline"],
+        )
+        product_images = [demo_img]
+    # Hard Quality Gate: abort if real high-res product images are missing or blank
+    qg.assert_real_product_visuals(product_images)
+
     if dry_run:
         import numpy as np
         from PIL import Image
-        demo_bg = np.full((stage.size[1], stage.size[0], 3), (20, 38, 72), np.uint8)
+        slide_img = pv.build_showcase_slide(
+            product_images[0], script["segments"][0], stage.size,
+            top_h=stage.top_h, bottom_h=stage.bottom_h, fmt=fmt, painter=stage.painter,
+        )
+        slide_rgb = np.array(slide_img, np.uint8)
         sponsor_png = DAILY_WORK / f"daily_{day_key}_{fmt}_sponsor.png"
         deal_png = DAILY_WORK / f"daily_{day_key}_{fmt}_deal.png"
-        Image.fromarray(stage.draw(demo_bg, 2, frame_number=0, force_ticker_mode="sponsor")).save(sponsor_png)
-        Image.fromarray(stage.draw(demo_bg, 2, frame_number=30, force_ticker_mode="deal")).save(deal_png)
+        Image.fromarray(stage.draw(slide_rgb, 2, frame_number=0, force_ticker_mode="sponsor")).save(sponsor_png)
+        Image.fromarray(stage.draw(slide_rgb, 2, frame_number=30, force_ticker_mode="deal")).save(deal_png)
         print(
             f"DRY-RUN OK [{day_key.upper()} • {spec['name']}]: '{script['title']}' "
             f"({len(script['segments'])} segments, fmt={fmt}, ticker={stage.ticker.speed_px}px/s, "
-            f"signoff_ok={script['segments'][-1]['tts_text'].endswith(qg.MANDATORY_SIGNOFF)})"
+            f"product_images={len(product_images)}, signoff_ok={script['segments'][-1]['tts_text'].endswith(qg.MANDATORY_SIGNOFF)})"
         )
         print(f"  Preview: {sponsor_png}")
         print(f"  Preview: {deal_png}")
         return {"day": day_key, "script": script, "previews": [str(sponsor_png), str(deal_png)], "dry_run": True}
 
-    # Live render reusing Special Bulletin's Chirp3-HD-Puck + news_theme.mp3 + muted logo-cropped B-roll + slow ticker
+    # Live render: Chirp3-HD-Puck + news_theme.mp3 + REAL product photo showcase & comparison cards + raised slow ticker
     import imageio_ffmpeg
     import numpy as np
     from fetch_media import SAMPLE_RATE, cloud_voice
@@ -340,15 +451,32 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
         attempts=3, label=f"tts_{day_key}", notify_on_fail=False,
     )
     voice_chunks = []
+    seg_frame_spans: list[tuple[int, int]] = []
     pause = np.zeros(int(SAMPLE_RATE * 0.40), np.float32)
+    sample_cursor = 0
     for idx, wav in enumerate(raw_wavs):
         norm = tts_dir / f"norm_{idx}.wav"
         run_ffmpeg("-i", wav, "-af", "loudnorm=I=-14:TP=-1.5:LRA=7", "-ar", SAMPLE_RATE, norm)
-        voice_chunks.append(_decode(norm, 1)[:, 0])
+        mono = _decode(norm, 1)[:, 0]
+        start_f = int(sample_cursor / SAMPLE_RATE * sb.FPS)
+        sample_cursor += len(mono) + len(pause)
+        end_f = int(sample_cursor / SAMPLE_RATE * sb.FPS)
+        seg_frame_spans.append((start_f, end_f))
+        voice_chunks.append(mono)
         voice_chunks.append(pause)
     full_voice = np.concatenate(voice_chunks)
     total_frames = max(sb.FPS * 8, int(np.ceil(len(full_voice) / SAMPLE_RATE * sb.FPS)))
     levels = (mouth_openness(full_voice, SAMPLE_RATE, sb.FPS, total_frames) * (sb.LEVELS - 1)).round().astype(int)
+
+    # Pre-render crisp real-product + price-comparison showcase slides for each segment (ZERO brand_clip fallback!)
+    slides: list[np.ndarray] = []
+    for idx, seg in enumerate(script["segments"]):
+        prod_path = product_images[idx % len(product_images)]
+        slide = pv.build_showcase_slide(
+            prod_path, seg, stage.size,
+            top_h=stage.top_h, bottom_h=stage.bottom_h, fmt=fmt, painter=stage.painter,
+        )
+        slides.append(np.array(slide, np.uint8))
 
     theme_path = theme_file()
     if theme_path:
@@ -362,8 +490,6 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
     audio_pcm.write_bytes((mix * 32767).astype("<i2").tobytes())
     run_ffmpeg("-f", "s16le", "-ar", SAMPLE_RATE, "-ac", "2", "-i", audio_pcm, audio_wav)
 
-    broll_mp4 = sb._render_broll_track(sb._select_broll_files(broll_path), stage.size, total_frames,
-                                       DAILY_WORK / f"{day_key}_broll.mp4")
     ff = imageio_ffmpeg.get_ffmpeg_exe()
     encoder = subprocess.Popen(
         [ff, "-hide_banner", "-loglevel", "error", "-y",
@@ -373,12 +499,15 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
          "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out_file)],
         stdin=subprocess.PIPE,
     )
-    reader = sb.studio._frames(broll_mp4, stage.size)
     try:
         for i in range(total_frames):
-            encoder.stdin.write(stage.draw(next(reader), int(levels[i]), frame_number=i))
+            seg_idx = len(slides) - 1
+            for s_i, (f0, f1) in enumerate(seg_frame_spans):
+                if f0 <= i < f1:
+                    seg_idx = s_i
+                    break
+            encoder.stdin.write(stage.draw(slides[seg_idx], int(levels[i]), frame_number=i))
     finally:
-        reader.close()
         encoder.stdin.close()
         if encoder.wait() != 0:
             raise PipelineError(f"Daily Special ({day_key}) ffmpeg encode failed")

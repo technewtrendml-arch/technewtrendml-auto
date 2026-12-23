@@ -20,12 +20,13 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+import product_visuals as pv
 import quality_gate as qg
 import render_reel as studio
 import telegram_notify as telegram
 import upload_reel as instagram
 import upload_youtube as youtube
-from captions import FONT_DIR, ensure_font
+from captions import FONT_DIR, TextPainter, ensure_font
 from common import OUTPUT_DIR, ROOT, WORK_DIR, PipelineError, run_ffmpeg
 from fetch_media import SAMPLE_RATE, cloud_voice
 from generate_script import (BANNED_FILLERS_RE, GENERIC_TITLE_RE, THIRD_PARTY_CHANNELS_RE,
@@ -61,7 +62,8 @@ def validate_special_script(data: dict) -> dict:
     if GENERIC_TITLE_RE.search(title):
         raise PipelineError("Special Bulletin title uses a forbidden generic label or leading date")
 
-    headline = studio.english_only(str(data.get("headline") or ""), "BREAKING TECH SPECIAL")
+    headline = _clean(str(data.get("headline") or "BREAKING TECH SPECIAL"))[:56]
+    qg.assert_no_missing_glyphs(headline, label="special bulletin headline")
     source = studio.english_only(str(data.get("source") or ""), "OFFICIAL REPORT")
     description = _clean(str(data.get("description") or ""))
     if THIRD_PARTY_CHANNELS_RE.search(f"{title} {headline} {source} {description}"):
@@ -132,19 +134,20 @@ def _blend_region(frame: np.ndarray, x0: int, y0: int, rgb: np.ndarray, alpha: n
 
 
 class SpecialStage:
-    """Renders foreground corner lip-synced news avatar over muted B-roll inside opaque @technewtrendml frame."""
+    """Renders foreground corner lip-synced news avatar over product showcase / B-roll inside safe-area @technewtrendml frame."""
 
     def __init__(self, headline: str, source: str, fmt: str = "wide"):
         self.fmt = fmt
         self.size = WIDE_SIZE if fmt == "wide" else SHORT_SIZE
         w, h = self.size
-        self.top_h = 110 if fmt == "wide" else 220
-        self.bottom_bar_h = 64 if fmt == "wide" else 74
-        # Raised cleanly above YouTube player controls (wide) and Shorts/Reels UI buttons (short)
-        self.bottom_clear = 58 if fmt == "wide" else 140
+        # Broadcast safe margins: ticker raised clearly above YouTube player controls (92px) & Shorts UI (180px)
+        self.top_h = 96 if fmt == "wide" else 170
+        self.bottom_bar_h = 62 if fmt == "wide" else 70
+        self.bottom_clear = 92 if fmt == "wide" else 180
         self.bottom_h = self.bottom_bar_h + self.bottom_clear
-        self.headline = headline.upper()
-        self.source = source.upper()
+        self.headline = " ".join((headline or "").split()).strip()
+        self.source = " ".join((source or "").split()).strip().upper()
+        self.painter = TextPainter()
 
         self.top_rgb, self.top_alpha = _split_rgba(self._build_top_bar())
         self.bot_rgb, self.bot_alpha = _split_rgba(self._build_bottom_bar())
@@ -155,30 +158,35 @@ class SpecialStage:
         self.avatar_box, self.avatar_cards = self._build_avatar_cards()
 
     def _build_top_bar(self) -> Image.Image:
+        """Fully opaque top bar using HarfBuzz Malayalam+English shaping (ZERO □ tofu glyphs)."""
         w, h = self.size[0], self.top_h
         img = Image.new("RGBA", (w, h), (6, 12, 26, 255))
         draw = ImageDraw.Draw(img)
         draw.line([(0, h - 3), (w, h - 3)], fill=(56, 189, 248, 255), width=3)
 
         if self.fmt == "wide":
-            draw.rounded_rectangle((36, 24, 310, 84), radius=30, fill=(204, 20, 36, 255))
-            draw.text((64, 38), "SPECIAL REPORT", font=_ui_font(26), fill=(255, 255, 255, 255))
-            draw.text((340, 36), self.headline[:46], font=_ui_font(34), fill=(248, 250, 252, 255))
+            draw.rounded_rectangle((48, 18, 326, 76), radius=29, fill=(204, 20, 36, 255))
+            pv.draw_shaped_text(img, self.painter, "SPECIAL REPORT", 187, 56, 24, (255, 255, 255),
+                                max_width=250, align="center", label="top badge")
             handle = "@technewtrendml"
-            f_h = _ui_font(28)
-            hb = draw.textbbox((0, 0), handle, font=f_h)
-            hw = hb[2] - hb[0]
-            draw.rounded_rectangle((w - hw - 88, 24, w - 36, 84), radius=30,
+            hw = int(self.painter.width(handle, 26))
+            hx0 = w - hw - 102
+            draw.rounded_rectangle((hx0, 18, w - 48, 76), radius=29,
                                    fill=(12, 26, 52, 255), outline=(56, 189, 248, 235), width=2)
-            draw.text((w - hw - 62, 37), handle, font=f_h, fill=(224, 242, 254, 255))
+            pv.draw_shaped_text(img, self.painter, handle, (hx0 + w - 48) / 2, 56, 26, (224, 242, 254),
+                                max_width=hw + 20, align="center", label="handle")
+            # Headline sits cleanly between SPECIAL REPORT pill and @technewtrendml pill with HarfBuzz Malayalam shaping!
+            avail_w = max(400, hx0 - 368)
+            pv.draw_shaped_text(img, self.painter, self.headline, 348, 58, 32, (248, 250, 252),
+                                max_width=avail_w, min_size=20, label="top headline")
         else:
-            pill_w = 380
+            pill_w = 360
             px0 = (w - pill_w) // 2
-            draw.rounded_rectangle((px0, 28, px0 + pill_w, 84), radius=28, fill=(204, 20, 36, 255))
-            draw.text((px0 + 54, 40), "SPECIAL REPORT", font=_ui_font(28), fill=(255, 255, 255, 255))
-            f_t = _ui_font(42)
-            tb = draw.textbbox((0, 0), self.headline[:28], font=f_t)
-            draw.text(((w - (tb[2] - tb[0])) // 2, 114), self.headline[:28], font=f_t, fill=(248, 250, 252, 255))
+            draw.rounded_rectangle((px0, 20, px0 + pill_w, 72), radius=26, fill=(204, 20, 36, 255))
+            pv.draw_shaped_text(img, self.painter, "SPECIAL REPORT", w / 2, 55, 26, (255, 255, 255),
+                                max_width=320, align="center", label="top badge")
+            pv.draw_shaped_text(img, self.painter, self.headline, w / 2, 134, 36, (248, 250, 252),
+                                max_width=w - 80, min_size=22, align="center", label="top headline")
         return img
 
     def _build_bottom_bar(self) -> Image.Image:
@@ -189,23 +197,10 @@ class SpecialStage:
         draw.rectangle((0, 0, w, self.bottom_bar_h), fill=(6, 12, 26, 255))
         draw.line([(0, 0), (w, 0)], fill=(56, 189, 248, 255), width=3)
         draw.line([(0, self.bottom_bar_h - 1), (w, self.bottom_bar_h - 1)], fill=(30, 58, 102, 255), width=1)
-
-        if self.fmt == "wide":
-            f = _ui_font(25)
-            draw.text((38, 20), f"SOURCE: {self.source}   •   MALAYALAM TECH NEWSROOM",
-                      font=f, fill=(241, 245, 249, 255))
-            right = "@technewtrendml   •   SUBSCRIBE FOR BREAKING TECH"
-            rb = draw.textbbox((0, 0), right, font=f)
-            draw.text((w - (rb[2] - rb[0]) - 38, 20), right, font=f, fill=(125, 211, 252, 255))
-        else:
-            f = _ui_font(30)
-            txt = f"@technewtrendml  •  {self.source}"
-            tb = draw.textbbox((0, 0), txt, font=f)
-            draw.text(((w - (tb[2] - tb[0])) // 2, 34), txt, font=f, fill=(224, 242, 254, 255))
         return img
 
     def _build_avatar_cards(self) -> tuple[tuple[int, int, int, int], list[tuple[np.ndarray, np.ndarray]]]:
-        """Build rounded foreground corner anchor portrait cards for each lip-sync openness level."""
+        """Build rounded foreground corner anchor portrait cards strictly inside safe margins above bottom ticker."""
         closed = studio._anchor(studio.CLOSED_FILE)
         opened = studio._anchor(studio.OPEN_FILE)
         mask = _face_mask()
@@ -213,9 +208,9 @@ class SpecialStage:
 
         # Crop anchor portrait around head & shoulders from 1080x1920 anchor image
         crop_box = (110, 170, 970, 1230)
-        card_size = (340, 420) if self.fmt == "wide" else (300, 370)
-        margin_x = 40 if self.fmt == "wide" else 36
-        margin_y = 26
+        card_size = (320, 390) if self.fmt == "wide" else (300, 344)
+        margin_x = 48 if self.fmt == "wide" else 40
+        margin_y = 22
         x0 = margin_x
         y0 = self.size[1] - self.bottom_h - card_size[1] - margin_y
 

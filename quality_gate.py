@@ -178,6 +178,69 @@ def check_video_quality(
     return {"size": size, "seconds": seconds, "bytes": path.stat().st_size}
 
 
+def find_missing_glyphs(text: str) -> list[str]:
+    """Check every visible char against NotoSansMalayalam-Bold + NotoSans-Bold; return chars that would render as tofu □."""
+    import freetype
+    from captions import FONT_DIR, ensure_font
+
+    ensure_font("NotoSansMalayalam")
+    ensure_font("NotoSans")
+    ml_face = freetype.Face(str(FONT_DIR / "NotoSansMalayalam-Bold.ttf"))
+    lat_face = freetype.Face(str(FONT_DIR / "NotoSans-Bold.ttf"))
+    missing: list[str] = []
+    seen: set[str] = set()
+    for ch in str(text or ""):
+        if ch.isspace() or ch in ("\u200c", "\u200d", "\ufe0f", "\u00ad"):
+            continue
+        if ch in seen:
+            continue
+        seen.add(ch)
+        is_ml = "\u0d00" <= ch <= "\u0d7f"
+        primary, fallback = (ml_face, lat_face) if is_ml else (lat_face, ml_face)
+        if primary.get_char_index(ord(ch)) == 0 and fallback.get_char_index(ord(ch)) == 0:
+            missing.append(ch)
+    return missing
+
+
+def assert_no_missing_glyphs(text: str, label: str = "overlay text") -> None:
+    """Abort render in Quality Gate if any character would render as a blank tofu square (□)."""
+    missing = find_missing_glyphs(text)
+    if missing:
+        chars = ", ".join(f"{c!r} (U+{ord(c):04X})" for c in missing[:8])
+        raise PipelineError(
+            f"Pre-publish quality gate failed: missing font glyphs (tofu □) in {label}: {chars}"
+        )
+
+
+def assert_real_product_visuals(image_paths: list[Path]) -> None:
+    """Abort Daily Special render if real high-res product images are missing or blank/brand_clip fallback."""
+    from PIL import Image
+    import numpy as np
+
+    valid = []
+    for raw in image_paths or []:
+        p = Path(raw)
+        if not p.is_file() or "channel_name" in p.name.lower() or "brand_" in p.name.lower():
+            continue
+        try:
+            with Image.open(p) as im:
+                rgb = im.convert("RGB")
+                w, h = rgb.size
+                if w < 400 or h < 280:
+                    continue
+                arr = np.array(rgb.resize((64, 64)), np.uint8)
+                if float(arr.std()) < 8.0:  # reject solid blank/flat images
+                    continue
+                valid.append(p)
+        except Exception:
+            continue
+    if not valid:
+        raise PipelineError(
+            "Pre-publish quality gate failed: Daily Special requires real high-resolution product images "
+            "(blank brand_clip fallback is forbidden)"
+        )
+
+
 def enforce_script_quality(**kwargs) -> None:
     """Raise PipelineError with every failing gate item if any editorial/quality check fails."""
     issues = check_script_quality(**kwargs)

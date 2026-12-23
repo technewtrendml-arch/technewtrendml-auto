@@ -1845,6 +1845,20 @@ class Live(unittest.TestCase):
             text = (common.ROOT / ".github" / "workflows" / wf).read_text(encoding="utf-8")
             self.assertIn("restore-keys: breaking-radar-", text)
 
+        # Malayalam HarfBuzz glyph gate aborts tofu (□) & real product image gate rejects brand_clip/empty.
+        self.assertEqual(qg.find_missing_glyphs("ഇന്ത്യ vs ഖത്തർ: iPhone 16 Pro — ₹1,19,900"), [])
+        with self.assertRaises(common.PipelineError):
+            qg.assert_no_missing_glyphs("Bad glyph \ue000 test")
+        with self.assertRaises(common.PipelineError):
+            qg.assert_real_product_visuals([])
+        with self.assertRaises(common.PipelineError):
+            qg.assert_real_product_visuals([common.ROOT / "work" / "channel_name.mp4"])
+        # SpecialStage renders Malayalam headline via HarfBuzz (no tofu) and raises ticker clear of YouTube controls.
+        ml_stage = sb.SpecialStage("ഇന്ത്യ vs ഖത്തർ: iPhone വില താരതമ്യം", "TECHNEWTRENDML", fmt="wide")
+        self.assertGreaterEqual(ml_stage.bottom_clear, 90)
+        short_ml = sb.SpecialStage("₹1,699 EV ഗാഡ്ജറ്റ് റിവ്യൂ", "TECHNEWTRENDML", fmt="short")
+        self.assertGreaterEqual(short_ml.bottom_clear, 160)
+
 
 class Lips(unittest.TestCase):
     rate, fps = 8000, 30

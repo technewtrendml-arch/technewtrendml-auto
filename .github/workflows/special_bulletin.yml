@@ -27,6 +27,8 @@ jobs:
     env:
       GCP_TTS_SA_JSON: ${{ secrets.GCP_TTS_SA_JSON }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+      PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
       YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
       YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'public' }}
       SHOW_SUBTITLES: ${{ vars.SHOW_SUBTITLES || 'false' }}
@@ -59,6 +61,8 @@ jobs:
             deals_ticker.json
           key: deals-read-${{ github.run_id }}
           restore-keys: breaking-radar-
+      - name: Install Malayalam fonts & libraqm system packages
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-core fonts-noto-extra libraqm-dev
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Render Special Bulletin
