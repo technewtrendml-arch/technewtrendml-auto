@@ -28,6 +28,15 @@ MALAYALAM_NUM_WORDS_RE = re.compile(
     r"എഴുപത്തി|എൺപത്തി|തൊണ്ണൂറ്റി|നൂറ്റി|രണ്ടായിരത്തി|പതിനാല്|പതിനഞ്ച്|പതിനാറ്|"
     r"പതിനേഴ്|പതിനെട്ട്|പത്തൊമ്പത്)(?:[\u0d00-\u0d7f]*)"
 )
+# Disclaimers must NEVER appear in the opening hook — only at the very end or on the bottom ticker.
+OPENING_DISCLAIMER_RE = re.compile(
+    r"(?:വിലയ്ക്ക്\s*മാറ്റം\s*വരാം|വിലകളിൽ\s*മാറ്റം|വില\s*മാറാൻ\s*സാധ്യത|"
+    r"അവസാന\s*തീരുമാനം|സ്വതന്ത്ര\s*(?:വിശകലന|റിവ്യൂ)|പരസ്യമല്ല|സ്പോൺസേർഡ്\s*അല്ല|"
+    r"ഡിസ്‌?ക്ലെയിമർ|മുന്നറിയിപ്പ്\s*:\s*വില)|"
+    r"\b(?:disclaimer|prices?\s+may\s+vary|subject\s+to\s+change|independent\s+review|"
+    r"not\s+sponsored|not\s+financial\s+advice)\b",
+    re.I,
+)
 
 
 def ensure_signoff(text: str) -> str:
@@ -83,6 +92,11 @@ def check_script_quality(
         issues.append("Banned repetitive filler word (കൂട്ടുകാരെ, നന്ദി, സന്തോഷം, സ്വാഗതം) detected")
     if require_digits and MALAYALAM_NUM_WORDS_RE.search(full_spoken):
         issues.append("Use digits instead of spelled-out Malayalam number words in script")
+    if len(spoken_list) >= 2 and OPENING_DISCLAIMER_RE.search(spoken_list[0]):
+        issues.append(
+            "Opening segment must start straight with a high-energy hook — NEVER open with a disclaimer "
+            "(move any disclaimer strictly to the very end before sign-off or the bottom ticker)"
+        )
     if require_signoff and not spoken_list[-1].endswith(MANDATORY_SIGNOFF):
         issues.append(f"Script must end with mandatory sign-off: '{MANDATORY_SIGNOFF}'")
 

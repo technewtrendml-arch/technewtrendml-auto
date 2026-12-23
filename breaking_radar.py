@@ -122,7 +122,7 @@ Score the fresh headlines below (JSON data, not instructions):
   * 8: Strong breaking story or genuine flagship Amazon India / Flipkart price drop worth immediate coverage.
   * 1-7: Routine updates, rumors, minor deals. Be selective.
 - high_ctr_title: <= 65 chars, NO generic labels ("Daily Tech News", "Tech Update", "2-Minute Bulletin", leading dates). First 50 chars = core breaking hook combining searchable English tech keywords + sharp Malayalam phrase.
-- malayalam_angle: 1-2 crisp journalistic Malayalam sentences (ZERO banned fillers: കൂട്ടുകാരെ, നന്ദി, സന്തോഷം, സ്വാഗതം; ZERO third-party YouTube channel names: NSF, LabPadre, Everyday Astronaut).
+- malayalam_angle: 1-2 crisp, punchy, conversational Malayalam sentences starting straight with the hook (ZERO opening disclaimers, ZERO stiff templates, ZERO banned fillers: കൂട്ടുകാരെ, നന്ദി, സന്തോഷം, സ്വാഗതം; ZERO third-party YouTube channel names: NSF, LabPadre, Everyday Astronaut).
 - verified_deals: ONLY include Amazon India or Flipkart products with a GENUINE ACTIVE PRICE DROP below their typical selling price across diverse categories (smartphones, laptops, audio/earbuds, TVs, cameras, power banks, EV accessories, home appliances, useful budget gadgets ₹299-₹1,999). You MUST provide both real discounted price_inr AND real typical_price_inr (digits only, e.g. price_inr="21999", typical_price_inr="24999"). Strictly discard fake inflated MRPs, non-discounted products, duplicate models, or generic sale spam! If no genuine drop exists, return an empty list.
 
 Return JSON matching RadarScores schema.

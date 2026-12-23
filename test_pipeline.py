@@ -1858,6 +1858,21 @@ class Live(unittest.TestCase):
         self.assertGreaterEqual(ml_stage.bottom_clear, 90)
         short_ml = sb.SpecialStage("₹1,699 EV ഗാഡ്ജറ്റ് റിവ്യൂ", "TECHNEWTRENDML", fmt="short")
         self.assertGreaterEqual(short_ml.bottom_clear, 160)
+        # NO opening disclaimer allowed; brief disclaimer strictly at very end before sign-off passes.
+        bad_open_issues = qg.check_script_quality(
+            "iPhone 16 Pro: ഇന്ത്യ vs ഖത്തർ വില",
+            ["വിലയ്ക്ക് മാറ്റം വരാം. ഇതാ പുതിയ വില താരതമ്യം.", f"ഖത്തറിൽ ലാഭം. {qg.MANDATORY_SIGNOFF}"],
+            ticker_speed=55.0,
+        )
+        self.assertTrue(any("disclaimer" in i.lower() for i in bad_open_issues))
+        with self.assertRaises(ValueError):
+            generate_script._check_opening("വിലയ്ക്ക് മാറ്റം വരാം. ഇതാ പുതിയ ഫോൺ വാർത്ത.", "hook")
+        good_end_issues = qg.check_script_quality(
+            "iPhone 16 Pro: ഇന്ത്യ vs ഖത്തർ വില",
+            ["ഒരേ ഐഫോൺ 16 പ്രോ ഖത്തറിൽ വാങ്ങിയാൽ 22,000 രൂപ ലാഭിക്കാം!", f"ഓഫറുകൾക്കനുസരിച്ച് വിലയ്ക്ക് മാറ്റം വരാം. {qg.MANDATORY_SIGNOFF}"],
+            ticker_speed=55.0, require_digits=True,
+        )
+        self.assertEqual(good_end_issues, [])
 
 
 class Lips(unittest.TestCase):

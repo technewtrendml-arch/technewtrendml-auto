@@ -86,8 +86,9 @@ For each story give:
 """
 
 STYLE = """STYLE
-- Natural spoken Kerala Malayalam, like a charming modern tech presenter chatting with friends:
-  lively, clear, unhurried. Never bookish, never a dry translation of English.
+- Natural spoken Kerala Malayalam, like a sharp modern tech presenter chatting with friends:
+  high-energy, crisp, conversational, punchy, and fast-paced. Never bookish, never robotic, never a dry translation of English.
+- NO disclaimer at the beginning! Jump straight into the main hook / breaking fact in the very first sentence. Keep any brief disclaimer (e.g. വിലയ്ക്ക് മാറ്റം വരാം) strictly at the very end right before "അവസാന തീരുമാനം നിങ്ങളുടേതാണ്." or leave it to the bottom rolling ticker.
 - Light, clever humour: EVERY story about cars, phones, AI or space gets one or two witty lines that make
   people smile. Laugh about US and everyday Kerala life, not about what the product can do: how we
   hide a new phone from the family, the uncle who asks the price, the neighbour, the current bill,
@@ -552,6 +553,14 @@ def _check_opening(text: str, where: str) -> None:
     if greeting or re.match(r"ടെക് ന്യൂ", text):
         raise ValueError(f"{where}: no greeting, welcome or channel name at the beginning. Start with the "
                          "most surprising fact of the biggest story")
+    if re.search(
+        r"(?:വിലയ്ക്ക്\s*മാറ്റം\s*വരാം|വിലകളിൽ\s*മാറ്റം|വില\s*മാറാൻ\s*സാധ്യത|"
+        r"അവസാന\s*തീരുമാനം|സ്വതന്ത്ര\s*(?:വിശകലന|റിവ്യൂ)|പരസ്യമല്ല|സ്പോൺസേർഡ്\s*അല്ല|"
+        r"ഡിസ്‌?ക്ലെയിമർ)|\b(?:disclaimer|prices?\s+may\s+vary|subject\s+to\s+change|independent\s+review)\b",
+        text, re.I,
+    ):
+        raise ValueError(f"{where}: NEVER start with a disclaimer — jump straight into the high-energy hook! "
+                         "Put any brief disclaimer only at the very end or on the bottom ticker")
     if re.search(r"(?:12|പന്ത്രണ്ട്)\s*മണിക്കൂ", text):
         raise ValueError(f"{where}: do not say '12 മണിക്കൂറിനകം/12 മണിക്കൂറിനുള്ളിലെ'; say 'പ്രധാന ടെക് വാർത്തകൾ'")
 
