@@ -82,6 +82,14 @@ jobs:
         with:
           path: fonts
           key: fonts-${{ hashFiles('captions.py') }}
+      - name: Restore latest live deals cache from breaking radar
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            radar_breaking_state.json
+            deals_ticker.json
+          key: deals-read-${{ github.run_id }}
+          restore-keys: breaking-radar-
       - name: Keep the memory of the radar
         if: github.event.schedule == '*/30 * * * *' || inputs.mode == 'breaking_watch'
         uses: actions/cache@v4

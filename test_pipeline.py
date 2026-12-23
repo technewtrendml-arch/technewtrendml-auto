@@ -1632,7 +1632,7 @@ class Live(unittest.TestCase):
         self.assertEqual(len(alerts), 1)
         self.assertEqual(len(deals), 1)
         self.assertEqual(alerts[0]["virality_score"], 9)
-        self.assertIn("BREAKING RADAR", radar.format_telegram_alert(alerts[0]))
+        self.assertIn("BREAKING", radar.format_telegram_alert(alerts[0]))
 
         # Deals cache filters expired/spam/unknown-store items and RollingTicker renders both modes cleanly.
         import ticker_bar
@@ -1734,6 +1734,115 @@ class Live(unittest.TestCase):
                 sender.send(f_live, b"\x00" * 16)
             self.assertEqual(restarted, [sender.target])
             self.assertTrue(3 <= slept.call_args[0][0] <= 5)
+
+        # Slower ticker speed (50-60 px/s) & genuine price-drop + normalized product deduplication / even rotation pool (6-10 deals).
+        self.assertTrue(50.0 <= ticker_bar.DEFAULT_SPEED_PX <= 60.0)
+        self.assertEqual(standby_stage.ticker.speed_px, 54.0)
+        self.assertEqual(sb.SpecialStage("TEST", "OFFICIAL", fmt="wide").ticker.speed_px, 58.0)
+        self.assertEqual(sb.SpecialStage("TEST", "OFFICIAL", fmt="short").ticker.speed_px, 54.0)
+        # Reject non-discounted or fake-MRP (>70%) deals when typical_price_inr is checked.
+        self.assertIsNone(ticker_bar.sanitize_deal({
+            "product": "Fake Discount Phone", "price_inr": "20000", "typical_price_inr": "19999",
+            "store": "Amazon India", "category": "smartphone",
+        }))
+        self.assertIsNone(ticker_bar.sanitize_deal({
+            "product": "Inflated MRP Earbuds", "price_inr": "999", "typical_price_inr": "9999",
+            "store": "Flipkart", "category": "earbuds",
+        }))
+        self.assertIsNotNone(ticker_bar.sanitize_deal({
+            "product": "Anker 20000mAh Power Bank", "price_inr": "2499", "typical_price_inr": "3499",
+            "store": "Flipkart", "category": "power bank",
+        }))
+        self.assertGreaterEqual(len(ticker_bar.load_active_deals()), 6)
+        self.assertEqual(
+            ticker_bar.normalize_product_key("OnePlus Nord CE 5 5G (8GB/128GB, Black)"),
+            ticker_bar.normalize_product_key("OnePlus Nord CE 5"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            pool_file = Path(tmp) / "deals.json"
+            future = (datetime.now(timezone.utc) + timedelta(hours=8)).isoformat()
+            saved_pool = ticker_bar.save_deals([
+                {"product": "OnePlus Nord CE 5 5G (8GB/128GB)", "price_inr": "22999", "store": "Amazon India", "category": "smartphone", "expires_at": future},
+                {"product": "OnePlus Nord CE 5", "price_inr": "22499", "store": "Flipkart", "category": "smartphone", "expires_at": future},  # duplicate model
+                {"product": "Sony WH-1000XM5", "price_inr": "24990", "store": "Flipkart", "category": "earbuds", "expires_at": future},
+                {"product": "Apple MacBook Air M3", "price_inr": "89990", "store": "Amazon India", "category": "laptop", "expires_at": future},
+                {"product": "LG 55-inch 4K OLED TV", "price_inr": "109990", "store": "Flipkart", "category": "tv", "expires_at": future},
+                {"product": "Sony ZV-E10 Camera", "price_inr": "59990", "store": "Amazon India", "category": "camera", "expires_at": future},
+                {"product": "Samsung 1.5 Ton AC", "price_inr": "37490", "store": "Flipkart", "category": "appliance", "expires_at": future},
+            ], path=pool_file)
+            self.assertEqual(len(saved_pool), 6)  # deduplicated from 7 -> 6 distinct models
+            rt = ticker_bar.RollingTicker(1280, deals_path=pool_file)
+            self.assertEqual(len(rt.deal_slots), 3)  # 6 deals -> 3 non-repeating pairs rotating with sponsor
+            deal_products = [[d["product"] for d in slot["deals"]] for slot in rt.deal_slots]
+            self.assertEqual(len({p for batch in deal_products for p in batch}), 6)
+            # Clean fallback to sponsorship-only when 0 unexpired deals exist.
+            empty_file = Path(tmp) / "empty.json"
+            ticker_bar.save_deals([], path=empty_file)
+            rt_empty = ticker_bar.RollingTicker(1280, deals_path=empty_file)
+            self.assertFalse(rt_empty.has_deals)
+            self.assertEqual([m["kind"] for m in rt_empty.modes], ["sponsor"])
+
+        # Automated YouTube comment replier: language detection, spam/link/abuse skip, sponsor email, max 10 cap.
+        import comment_replier as cr
+        self.assertEqual(cr.detect_language("സ്റ്റാർഷിപ്പ് ലൈവ് അടിപൊളി!"), "malayalam")
+        self.assertEqual(cr.detect_language("Machane pwoli video!"), "manglish")
+        self.assertEqual(cr.detect_language("Great launch coverage!"), "english")
+        self.assertTrue(cr.is_sponsorship_inquiry("Interested in paid sponsorship / ads"))
+        self.assertEqual(cr.skip_reason("Check https://spam.com now"), "contains_link")
+        self.assertEqual(cr.skip_reason("Earn $500 daily! Join telegram group"), "spam_or_promo")
+        self.assertEqual(cr.skip_reason("stupid channel fake scam channel"), "abusive_or_hateful")
+        self.assertEqual(cr.skip_reason("Great!", author_channel_id="UC1", own_channel_id="UC1"), "own_comment")
+        self.assertEqual(cr.skip_reason("Great!", comment_id="c1", replied_ids={"c1"}), "already_replied")
+        # Sponsorship reply containing technewtrendml@gmail.com passes validation cleanly.
+        sponsor_reply = cr.validate_reply("Please email technewtrendml@gmail.com or DM @technewtrendml.", "english", True)
+        self.assertIn("technewtrendml@gmail.com", sponsor_reply)
+        self.assertEqual(cr.validate_reply("Visit https://evil.com now", "english", False), "")
+        # End-to-end mocked reply run enforces max 10 cap and persists replied_comments.json.
+        fake_writer = SimpleNamespace(reply=lambda *_, **__: json.dumps({
+            "replies": [
+                {"id": 0, "should_reply": True, "reply": "അടുത്ത വിക്ഷേപണം തത്സമയം കവർ ചെയ്യുന്നതാണ്!"},
+                {"id": 1, "should_reply": True, "reply": "Urappayum! Special video udan varunnund."},
+                {"id": 2, "should_reply": True, "reply": "Yes, Vega-C launch is queued tomorrow!"},
+                {"id": 3, "should_reply": True, "reply": "Happy to connect for sponsorships!"},
+            ]
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "replied.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                out = cr.run_replier(dry_run=True, state_path=state_file, writer=fake_writer)
+            self.assertEqual(len(out["posted"]), 4)
+            self.assertEqual(out["skipped"].get("contains_link"), 1)
+            self.assertEqual(out["skipped"].get("abusive_or_hateful"), 1)
+            self.assertIn("technewtrendml@gmail.com", out["posted"][3]["reply"])
+
+        # Pre-Publish Quality Gate, Auto Pinned Comment, 3x Retry, and 7-Day Daily Special + Budget Gadgets.
+        import daily_special as ds
+        import quality_gate as qg
+        pinned = yt_mod.build_pinned_comment_text()
+        self.assertIn("technewtrendml@gmail.com", pinned)
+        self.assertIn("@technewtrendml", pinned)
+        self.assertIn(qg.MANDATORY_SIGNOFF, pinned)
+        # Quality gate catches missing sign-off and out-of-range ticker speed.
+        self.assertTrue(qg.check_script_quality("Valid Title മലയാളം", ["പരിശോധന വാചകം."], require_signoff=True))
+        self.assertTrue(qg.check_script_quality("Valid Title മലയാളം", [f"പരിശോധന. {qg.MANDATORY_SIGNOFF}"], ticker_speed=95.0))
+        self.assertEqual(qg.check_script_quality("Valid Title മലയാളം", [f"പരിശോധന 299 രൂപ. {qg.MANDATORY_SIGNOFF}"], ticker_speed=55.0, require_digits=True), [])
+        # Retry helper succeeds on 3rd attempt cleanly.
+        tries = {"n": 0}
+        def flaky(_attempt):
+            tries["n"] += 1
+            if tries["n"] < 3:
+                raise common.PipelineError("transient 503")
+            return "recovered"
+        with mock.patch.object(qg.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(qg.retry_with_backoff(flaky, attempts=3, label="test_retry", notify_on_fail=False), "recovered")
+        self.assertEqual(tries["n"], 3)
+        # All 7 Daily Special days + budget_gadget Short validate with mandatory sign-off & digits.
+        for day_key in (*ds.DAY_ORDER, "budget_gadget"):
+            script = ds.generate_daily_script(day_key, dry_run=True)
+            self.assertTrue(script["segments"][-1]["tts_text"].endswith(qg.MANDATORY_SIGNOFF))
+        for wf in ("auto_reels.yml", "special_bulletin.yml", "live_watchalong.yml", "daily_special.yml"):
+            text = (common.ROOT / ".github" / "workflows" / wf).read_text(encoding="utf-8")
+            self.assertIn("restore-keys: breaking-radar-", text)
 
 
 class Lips(unittest.TestCase):

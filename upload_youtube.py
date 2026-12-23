@@ -228,6 +228,44 @@ def _send(address: str, token: str, file: Path) -> str:
                         "trying again, the video may be there already.")
 
 
+def build_pinned_comment_text() -> str:
+    """Short first/pinned comment with sponsorship contact + pointer to latest active deals."""
+    from ticker_bar import load_active_deals
+    deals = load_active_deals()
+    deal_line = ""
+    if deals:
+        top = deals[0]
+        deal_line = f"\n🔥 Latest Verified Deal: {top['product']} — ₹{top['price_inr']} ({top['store']}) • വിലയ്ക്ക് മാറ്റം വരാം"
+    return (
+        "📢 പരസ്യങ്ങൾക്കും സ്പോൺസർഷിപ്പിനും / For Ads & Sponsorships:\n"
+        "Email: technewtrendml@gmail.com  •  Instagram: @technewtrendml"
+        f"{deal_line}\n"
+        "👇 നിങ്ങളുടെ അഭിപ്രായം കമന്റിൽ പങ്കുവയ്ക്കൂ — അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."
+    )
+
+
+def post_pinned_comment(video_id: str, token: str) -> str:
+    """Post a short first/pinned comment on every uploaded video; warns safely if scope is missing."""
+    try:
+        resp = _request(
+            "POST", f"{API_URL}/commentThreads",
+            params={"part": "snippet"},
+            json={
+                "snippet": {
+                    "videoId": video_id,
+                    "topLevelComment": {"snippet": {"textOriginal": build_pinned_comment_text()}},
+                }
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        ).json()
+        cid = str(resp.get("id") or "")
+        print(f"  Posted first/pinned comment on https://youtu.be/{video_id}")
+        return cid
+    except PipelineError as error:
+        print(f"  First/pinned comment skipped ({error})")
+        return ""
+
+
 def _set_thumbnail(video_id: str, token: str) -> None:
     """Add the thumbnail. The video is up already, so a problem here is only reported."""
     if not THUMBNAIL_FILE.exists():
@@ -302,6 +340,7 @@ def upload_file(video_path: Path, title: str, description: str,
     if not start.headers.get("Location"):
         raise PipelineError("YouTube did not start the upload")
     video_id = _send(start.headers["Location"], token, file)
+    post_pinned_comment(video_id, token)
     print(f"Uploaded: https://youtu.be/{video_id} ({privacy})")
     return f"https://youtu.be/{video_id}"
 
@@ -340,6 +379,7 @@ def _upload(script: dict, dry_run: bool, short: bool) -> str | None:
     record_posted(stories, platform, video_id)
     if not short:
         _set_thumbnail(video_id, token)
+    post_pinned_comment(video_id, token)
     print(f"Uploaded: https://youtu.be/{video_id} ({shown})")
     return f"https://youtu.be/{video_id}"
 

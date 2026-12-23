@@ -10,6 +10,7 @@ import argparse
 import sys
 import time
 
+import quality_gate as qg
 import telegram_notify as telegram
 from common import SCRIPT_FILE, PipelineError, setting, write_json
 from fetch_media import change_tempo, create_voice, download_backgrounds
@@ -22,7 +23,7 @@ from upload_reel import DAILY_REELS, connected, reels_today, upload_reel
 from upload_youtube import (DAILY_UPLOADS, chapters, saved_token, upload_bulletin, upload_short,
                             uploads_today)
 
-LENGTHS = {"reel": (45, 55), "bulletin": (270, 330), "breaking": (180, 300)}  # seconds
+LENGTHS = {"reel": (45, 55), "bulletin": (270, 330), "breaking": (85, 130)}  # seconds (~1:30-2:00 min breaking)
 TEMPO_LIMIT = 1.12  # a bigger change in speed starts to sound unnatural
 UPLOADS = {"reel": {"Instagram": upload_reel, "YouTube": upload_short},
            "bulletin": {"YouTube": upload_bulletin}}
@@ -169,8 +170,13 @@ def main() -> int:
             if platform not in platforms:
                 print(f"The {name} is not uploaded to {platform}: not connected or over its limit.")
                 continue
-            try:  # a problem with one platform must not stop the other
-                link = upload(script, options.dry_run)
+            try:  # a problem with one platform must not stop the other; auto-retry transient errors up to 3x
+                link = qg.retry_with_backoff(
+                    lambda _: upload(script, options.dry_run),
+                    attempts=1 if options.dry_run else 3,
+                    label=label,
+                    notify_on_fail=False,
+                )
                 posted = True
                 links += [link] if link else []
                 published_map[label] = link or ""

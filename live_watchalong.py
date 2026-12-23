@@ -106,8 +106,9 @@ AUDIO_ONLY_RE = re.compile(r"\.(?:mp3|aac|ogg|wav|flac|m4a|opus)(?:$|\?)", re.I)
 VIDEO_EXT_RE = re.compile(r"\.(?:mp4|mkv|mov|webm|ts|m4v|avi)(?:$|\?)", re.I)
 OPENING = ("ടെക് ന്യൂ ട്രെൻഡ് മലയാളം ലൈവ് കവറേജ് ആരംഭിക്കുന്നു... ലോഞ്ചിലെ ഓരോ നിർണായക നിമിഷവും "
            "തത്സമയം മലയാളത്തിൽ കാണാം. നിങ്ങളുടെ അഭിപ്രായങ്ങൾ ലൈവ് ചാറ്റിൽ പങ്കുവയ്ക്കൂ.")
-CLOSING = ("ഇന്നത്തെ തത്സമയം വിക്ഷേപണ കവറേജ് ഇവിടെ പൂർത്തിയാവുകയാണ്. നിങ്ങൾക്ക് ഏറ്റവും "
-           "ആവേശകരമായി തോന്നിയ നിമിഷം കമന്റ് ചെയ്യൂ... തുടർ അപ്ഡേറ്റുകൾക്കായി ചാനൽ സബ്സ്ക്രൈബ് ചെയ്യൂ.")
+CLOSING = ("ഇന്നത്തെ തത്സമയ വിക്ഷേപണ കവറേജ് ഇവിടെ പൂർത്തിയാവുകയാണ്. നിങ്ങൾക്ക് ഏറ്റവും "
+           "ആവേശകരമായി തോന്നിയ നിമിഷം കമന്റ് ചെയ്യൂ... തുടർ അപ്ഡേറ്റുകൾക്കായി ചാനൽ സബ്സ്ക്രൈബ് ചെയ്യൂ. "
+           "അവസാന തീരുമാനം നിങ്ങളുടേതാണ്.")
 HOLD_RECONNECT_WAIT = 5
 HOLD_COMMENT_SECONDS = 90
 QUIET_STREAK_LIMIT = 3  # speak a crisp periodic Malayalam status update after 3 consecutive quiet cycles
@@ -838,7 +839,7 @@ class Stage:
         self.bottom_rgb, self.bottom_alpha = _split_rgba(self._build_bottom_news_frame())
         self.ticker = RollingTicker(
             SIZE[0], bar_height=self.BOTTOM_BAR_H, clearance=self.BOTTOM_CLEARANCE,
-            include_deals=True, fps=FPS,
+            include_deals=True, fps=FPS, speed_px=54.0,
         )
         self.mini_bars = np.full(8, 0.14, np.float32)
         self.standby_frame = self._build_standby_frame()
@@ -1167,6 +1168,16 @@ def main() -> int:
         video_feed.start()
         first_frame = video_feed.wait_first_frame(allow_standby=standby_ok)
         stage = Stage(producer, options.topic, video_feed, initial_frame=first_frame, allow_standby=standby_ok)
+        # Pre-air quality gate check before connecting RTMP encoder
+        import quality_gate as qg
+        qg.enforce_script_quality(
+            title=producer.seo_title,
+            segments=[producer.opening or OPENING],
+            require_signoff=False,
+            require_subtitles_off=not options.test,
+            source_audio_muted=True,
+            ticker_speed=stage.ticker.speed_px,
+        )
         sender = Sender(target)
         print(f"3/3 {'Recording a test' if options.test else 'ON AIR'}, Ctrl+C ends it")
         if not options.test and telegram.connected():

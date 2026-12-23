@@ -1,6 +1,6 @@
 {
   "channel": "@technewtrendml",
-  "live_status": "offline_standby_until_official_feed",
+  "live_status": "ready_for_avio_vega_c_dec23",
   "policy": {
     "official_sources_only": [
       "SpaceX",
@@ -13,18 +13,12 @@
     "zero_third_party": true,
     "source_audio_muted": true,
     "voice": "ml-IN-Chirp3-HD-Puck",
-    "show_subtitles": false
+    "show_subtitles": false,
+    "max_continuous_timeout_minutes": 355,
+    "ticker_speed_px_sec": 54.0,
+    "mandatory_signoff": "അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."
   },
   "queued_launches": [
-    {
-      "id": "spacex-starship-flight-16-reentry",
-      "event": "SpaceX Starship Flight 16 — Deorbit Burn, Re-entry & Ship 43 Catch",
-      "target_qatar_time": "2026-12-22 22:00 - 22:45 +03:00",
-      "target_utc": "2026-12-22 19:00 - 19:45 UTC",
-      "official_source": "SpaceX",
-      "seo_title": "SpaceX Starship Flight 16 Re-entry & Ship Catch LIVE | Malayalam Commentary | @technewtrendml",
-      "status": "standby_keep_channel_offline_until_official_feed_starts"
-    },
     {
       "id": "avio-vega-c-dec-23",
       "event": "Avio Vega-C Launch",
@@ -33,7 +27,17 @@
       "official_source": "Avio",
       "allowed_fallback_official_sources": ["Arianespace", "ESA"],
       "seo_title": "Avio Vega-C Rocket Launch LIVE | Malayalam Commentary | @technewtrendml",
-      "status": "queued"
+      "status": "next_up_ready"
+    }
+  ],
+  "completed_launches": [
+    {
+      "id": "spacex-starship-flight-16-reentry",
+      "event": "SpaceX Starship Flight 16 — Deorbit Burn, Re-entry & Ship 43 Catch",
+      "completed_at_utc": "2026-12-22T20:56:12Z",
+      "youtube_url": "https://www.youtube.com/watch?v=ZmjAnVhm5jM",
+      "github_run": "51148619507",
+      "note": "Completed cleanly at planned 90-min cap (5400s sent, 0 errors); future live runs default to 340 min / 355 min timeout."
     }
   ]
 }

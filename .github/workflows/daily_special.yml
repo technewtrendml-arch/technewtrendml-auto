@@ -1,0 +1,95 @@
+name: 7-Day Daily Special & Budget Gadgets (@technewtrendml)
+
+# Runs the themed Daily Special program (Mon-Sun) and Budget Gadgets Short (₹299-₹1,999):
+#   Mon: Same-Price Phone Battle (3-4m)         Thu: Gadget & EV Buying Guide (3-4m)
+#   Tue: Tech Alert & Scam Shield (3-4m)        Fri: Upcoming Leaks & Hype Check (3-4m)
+#   Wed: India vs. Gulf/Qatar Price Check (3-4m) Sat: Unique Budget Gadgets & Deals (3-4m)
+#   Sun: Top 5 Tech News & Deals (8+ min)       Plus budget_gadget 45-90s Short/Reel
+on:
+  schedule:
+    - cron: "30 10 * * *" # Daily 1:30 PM Qatar / 4:00 PM IST
+    - cron: "0 14 * * 3,6" # Wed & Sat 5:00 PM Qatar / 7:30 PM IST — Unique Budget Gadget Short
+  workflow_dispatch:
+    inputs:
+      day:
+        description: Program slot to run
+        type: choice
+        options: [auto, monday, tuesday, wednesday, thursday, friday, saturday, sunday, budget_gadget]
+        default: auto
+      dry_run:
+        description: Dry-run preview only (no upload)
+        type: boolean
+        default: false
+      upload:
+        description: Upload to YouTube (+ Instagram Reels for Shorts)
+        type: boolean
+        default: true
+
+concurrency:
+  group: daily-special
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    if: github.event_name == 'workflow_dispatch' || vars.DAILY_SPECIAL != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GCP_TTS_SA_JSON: ${{ secrets.GCP_TTS_SA_JSON }}
+      YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+      YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'public' }}
+      SHOW_SUBTITLES: ${{ vars.SHOW_SUBTITLES || 'false' }}
+      COMPOSIO_API_KEY: ${{ vars.INSTAGRAM_AUTO_POST != 'false' && secrets.COMPOSIO_API_KEY || '' }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID || secrets.INSTAGRAM_ACCOUNT_ID }}
+      IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN || secrets.INSTAGRAM_ACCESS_TOKEN }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Keep pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: pip-${{ runner.os }}-
+      - name: Keep fonts
+        uses: actions/cache@v4
+        with:
+          path: fonts
+          key: fonts-${{ hashFiles('captions.py') }}
+      - name: Restore latest live deals cache from breaking radar
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            radar_breaking_state.json
+            deals_ticker.json
+          key: deals-read-${{ github.run_id }}
+          restore-keys: breaking-radar-
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run Daily Special program
+        run: |
+          DAY="${{ inputs.day || 'auto' }}"
+          if [ "${{ github.event.schedule }}" = "0 14 * * 3,6" ]; then
+            DAY="budget_gadget"
+          fi
+          args=(--day "$DAY")
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            args+=(--dry-run)
+          elif [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.upload }}" = "true" ]; then
+            args+=(--upload)
+          fi
+          python -u daily_special.py "${args[@]}"
+      - name: Upload Daily Special artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-special-${{ github.run_id }}
+          path: output/daily_special_*.mp4
+          if-no-files-found: ignore
+          retention-days: 2

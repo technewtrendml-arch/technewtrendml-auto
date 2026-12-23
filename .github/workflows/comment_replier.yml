@@ -1,0 +1,58 @@
+name: Auto Comment Replier (@technewtrendml)
+
+# Lightweight hourly YouTube comment-reply automation (< ~30s) for @technewtrendml.
+# Fetches recent comments via YouTube Data API v3, skips spam/links/abuse/already-replied threads,
+# generates concise language-matched replies (Malayalam / Manglish / English) with Gemini,
+# caps at 10 replies per run, persists replied_comments.json via cache, and reports to Telegram.
+on:
+  schedule:
+    - cron: "15 * * * *" # every 60 minutes
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview replies without posting to YouTube
+        type: boolean
+        default: false
+      max_replies:
+        description: Max replies to post in this run (1-10)
+        type: string
+        default: "10"
+
+concurrency:
+  group: comment-replier
+  cancel-in-progress: true
+
+jobs:
+  reply:
+    if: github.event_name == 'workflow_dispatch' || vars.COMMENT_REPLIER != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cache lightweight replier dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-replier-${{ runner.os }}-v1
+      - name: Restore replied comments cache
+        uses: actions/cache@v4
+        with:
+          path: replied_comments.json
+          key: replied-comments-${{ github.run_id }}
+          restore-keys: replied-comments-
+      - name: Install lightweight packages only
+        run: pip install -q requests feedparser google-genai pydantic python-dotenv beautifulsoup4
+      - name: Reply to new YouTube comments
+        run: |
+          args=(--max-replies "${{ inputs.max_replies || '10' }}")
+          if [ "${{ inputs.dry_run }}" = "true" ]; then args+=(--dry-run); fi
+          python -u comment_replier.py "${args[@]}"

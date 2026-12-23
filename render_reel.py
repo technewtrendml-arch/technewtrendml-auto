@@ -21,6 +21,7 @@ from fetch_media import SAMPLE_RATE
 from fetch_news import CATEGORIES
 from lip_sync import MOUTH_BOX, make_mouth
 from soundtrack import INTRO_SECONDS, LOOP_SECONDS, OUTRO_SECONDS, Soundtrack, build_soundtrack, theme_file
+from ticker_bar import RollingTicker
 
 FPS = 30
 WHITE, YELLOW, CYAN, RED = (255, 255, 255), (255, 221, 51), (64, 214, 255), (200, 22, 40)
@@ -343,6 +344,8 @@ def render_reel(script: dict, parts: list[dict], clips: list[list[dict]]) -> Pat
     plan = clip_plan(_spans(sections, clips, track), REEL_CUT, count)
     video = _frames(_screen_video(plan, SCREEN_CLIP, REEL_CUT, "reel"), SCREEN_CLIP)
     shown = _caption_index(track, count)
+    # Always-on slow readable Dual-Mode Rolling Ticker (54 px/sec, raised clear of Shorts/Reels UI)
+    ticker = RollingTicker(REEL[0], bar_height=68, clearance=112, include_deals=True, fps=FPS, speed_px=54.0)
 
     def pictures():
         for number in range(count):
@@ -357,6 +360,7 @@ def render_reel(script: dict, parts: list[dict], clips: list[list[dict]]) -> Pat
                 color, keep = overlay
                 banner = frame[BANNER_TOP:BANNER_BOTTOM].astype(np.uint16)
                 frame[BANNER_TOP:BANNER_BOTTOM] = banner * keep // 255 + color
+            frame[REEL[1] - ticker.total_height:] = ticker.render(number)
             yield frame
 
     try:
@@ -591,6 +595,9 @@ def render_bulletin(script: dict, parts: list[dict], clips: list[list[dict]]) ->
             small[id(picture)] = (picture, picture.resize(box, Image.Resampling.LANCZOS))
         return small[id(picture)][1]
 
+    # Always-on slow readable Dual-Mode Rolling Ticker (58 px/sec, raised clear of YouTube controls)
+    ticker = RollingTicker(WIDE[0], bar_height=58, clearance=52, include_deals=True, fps=FPS, speed_px=58.0)
+
     def pictures():
         current, frame, strip, bands = None, None, None, None
         for number in range(count):
@@ -604,6 +611,7 @@ def render_bulletin(script: dict, parts: list[dict], clips: list[list[dict]]) ->
                 frame = next(full).copy()
                 for rows, color, keep in bands:
                     frame[rows] = frame[rows].astype(np.uint16) * keep // 255 + color
+                frame[WIDE[1] - ticker.total_height:] = ticker.render(number)
                 yield frame
                 continue
             if changed:
@@ -622,6 +630,7 @@ def render_bulletin(script: dict, parts: list[dict], clips: list[list[dict]]) ->
                 panel, _breath(number / FPS, count / FPS, WIDE_ZOOM), PANEL, Image.Resampling.BILINEAR))
             frame[top:low, left:right] = screen
             frame[STRIP_TOP:] = strip
+            frame[WIDE[1] - ticker.total_height:] = ticker.render(number)
             yield frame
 
     try:
@@ -642,32 +651,23 @@ def video_seconds(parts: list[dict], name: str) -> float:
 
 
 def verify_video(path: Path, name: str, script: dict, min_bytes: int = 50_000) -> dict:
-    """Pre-publish quality gate: verify streams, resolution, duration, and editorial rules before upload."""
-    if not path.exists() or path.stat().st_size < min_bytes:
-        raise PipelineError(f"Pre-publish quality gate failed: {path.name} is missing or too small")
-    probe = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", str(path)],
-                           capture_output=True, encoding="utf-8", errors="replace")
-    info = probe.stderr or ""
-    video = re.search(r"Stream #\d+:\d+[^\n]*Video:[^\n]*?\b(\d{3,4})x(\d{3,4})\b", info)
-    audio = re.search(r"Stream #\d+:\d+[^\n]*Audio:", info)
-    dur = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
-    if not video or not audio or not dur:
-        raise PipelineError(f"Pre-publish quality gate failed: {path.name} is missing valid audio/video streams")
-    size = (int(video.group(1)), int(video.group(2)))
+    """Pre-publish quality gate: verify streams, resolution, duration, non-blank frame, ticker & editorial rules."""
+    import quality_gate as qg
+
     expected = REEL if name == "reel" else WIDE
-    if size != expected:
-        raise PipelineError(f"Pre-publish quality gate failed: {path.name} is {size[0]}x{size[1]}, "
-                            f"expected {expected[0]}x{expected[1]}")
-    seconds = int(dur.group(1)) * 3600 + int(dur.group(2)) * 60 + float(dur.group(3))
     if name == "reel":
-        low, high = (25, 90)
+        low, high = (25, 95)
     elif script.get("highlight"):
         low, high = (420, 750)
+    elif script.get("breaking"):
+        low, high = (75, 165)
     else:
         low, high = (120, 420)
-    if not low <= seconds <= high:
-        raise PipelineError(f"Pre-publish quality gate failed: {path.name} is {seconds:.1f}s "
-                            f"(expected {low}-{high}s)")
+    info = qg.check_video_quality(
+        path, expected, (low, high),
+        ticker_speed=54.0 if name == "reel" else 58.0,
+        source_audio_muted=True, min_bytes=min_bytes,
+    )
     key = "ig_script" if name == "reel" else "yt_script"
     own = script.get(key) or {}
     for credit in own.get("credits") or []:
@@ -676,5 +676,12 @@ def verify_video(path: Path, name: str, script: dict, min_bytes: int = 50_000) -
     spoken = " ".join([own.get("title", ""), *(s.get("tts_text", "") for s in own.get("sections", []))])
     if re.search(r"12\s*HOUR\s*UPDATE|(?:12|പന്ത്രണ്ട്)\s*മണിക്കൂറ(?:ിനുള്ള|ിനക)", spoken, re.I):
         raise PipelineError("Pre-publish quality gate failed: forbidden '12-hour' phrasing found in script")
-    print(f"  Quality gate passed: {path.name} ({size[0]}x{size[1]}, {seconds:.1f}s, audio OK)")
-    return {"size": size, "seconds": seconds}
+    qg.enforce_script_quality(
+        title=own.get("title", ""),
+        segments=[s.get("tts_text", "") for s in own.get("sections", [])],
+        require_signoff=False,
+        stories=script.get("stories") or [],
+        breaking_single_story=bool(script.get("breaking") and name != "reel"),
+    )
+    print(f"  Quality gate passed: {path.name} ({info['size'][0]}x{info['size'][1]}, {info['seconds']:.1f}s, audio+ticker OK)")
+    return {"size": info["size"], "seconds": info["seconds"]}

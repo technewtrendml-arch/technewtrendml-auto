@@ -23,7 +23,8 @@ from common import ROOT, YOUTUBE_TOKEN_FILE, PipelineError, write_json
 CLIENT_FILE = ROOT / "client_secrets.json"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 SCOPES = ("https://www.googleapis.com/auth/youtube.upload "
-          "https://www.googleapis.com/auth/youtube.readonly")
+          "https://www.googleapis.com/auth/youtube.readonly "
+          "https://www.googleapis.com/auth/youtube.force-ssl")
 
 
 def read_client() -> tuple[str, str]:

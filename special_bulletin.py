@@ -20,6 +20,7 @@ import imageio_ffmpeg
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+import quality_gate as qg
 import render_reel as studio
 import telegram_notify as telegram
 import upload_reel as instagram
@@ -90,6 +91,9 @@ def validate_special_script(data: dict) -> dict:
             "tts_text": text,
         })
 
+    # Ensure mandatory closing sign-off on the final spoken segment
+    checked_segments[-1]["tts_text"] = qg.ensure_signoff(checked_segments[-1]["tts_text"])
+
     combined = " ".join(s["tts_text"] for s in checked_segments)
     word_count = len(combined.split())
     if word_count > MAX_SPECIAL_WORDS or len(combined) > MAX_SPECIAL_CHARS:
@@ -97,6 +101,12 @@ def validate_special_script(data: dict) -> dict:
             f"Special Bulletin exceeds 2-minute breaking cap ({word_count} words / {len(combined)} chars; "
             f"max {MAX_SPECIAL_WORDS} words / {MAX_SPECIAL_CHARS} chars for ONE crisp story)"
         )
+    qg.enforce_script_quality(
+        title=title,
+        segments=[s["tts_text"] for s in checked_segments],
+        require_signoff=True,
+        require_subtitles_off=False,  # checked at publish time
+    )
 
     return {
         "title": title,
@@ -140,7 +150,7 @@ class SpecialStage:
         self.bot_rgb, self.bot_alpha = _split_rgba(self._build_bottom_bar())
         self.ticker = RollingTicker(
             w, bar_height=self.bottom_bar_h, clearance=self.bottom_clear,
-            include_deals=True, fps=FPS,
+            include_deals=True, fps=FPS, speed_px=58.0 if fmt == "wide" else 54.0,
         )
         self.avatar_box, self.avatar_cards = self._build_avatar_cards()
 
@@ -357,16 +367,24 @@ def render_special_bulletin(script_path: Path, fmt: str = "wide", broll_path: st
             raise PipelineError("Special Bulletin ffmpeg encode failed")
 
     print(f"Rendered Special Bulletin: {out_file} ({total_frames / FPS:.1f}s)")
+    qg.check_video_quality(
+        out_file, stage.size, (15.0, 210.0),
+        ticker_speed=stage.ticker.speed_px,
+        source_audio_muted=True,
+    )
     published, failed = {}, {}
     if upload:
         yt_label = "YouTube Short" if fmt == "short" else "YouTube Video"
         try:
-            yt_url = youtube.upload_file(
-                out_file,
-                title=script["title"],
-                description=script["description"],
-                tags=script["tags"],
-                short=(fmt == "short"),
+            yt_url = qg.retry_with_backoff(
+                lambda _: youtube.upload_file(
+                    out_file,
+                    title=script["title"],
+                    description=script["description"],
+                    tags=script["tags"],
+                    short=(fmt == "short"),
+                ),
+                attempts=3, label=yt_label, notify_on_fail=False,
             )
             published[yt_label] = yt_url
             print(f"✅ {yt_label} Published: {yt_url}")
@@ -375,7 +393,10 @@ def render_special_bulletin(script_path: Path, fmt: str = "wide", broll_path: st
             print(f"❌ {yt_label} Upload Failed: {error}", file=sys.stderr)
         if fmt == "short" and instagram.connected():
             try:
-                ig_url = instagram.upload_file(out_file, script["description"])
+                ig_url = qg.retry_with_backoff(
+                    lambda _: instagram.upload_file(out_file, script["description"]),
+                    attempts=3, label="Instagram Reel", notify_on_fail=False,
+                )
                 published["Instagram Reel"] = ig_url
                 print(f"✅ Instagram Reel Published: {ig_url}")
             except PipelineError as error:

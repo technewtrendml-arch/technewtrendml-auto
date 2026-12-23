@@ -585,7 +585,8 @@ def _check_channel(text: str) -> None:
 def _check_question(text: str) -> None:
     if "കാറിൽ നിങ്ങൾ ധൈര്യമായി" in text:
         raise ValueError("outro: do not copy the example, ask about a story of this bulletin")
-    if not text.endswith("?"):
+    core = text.removesuffix("അവസാന തീരുമാനം നിങ്ങളുടേതാണ്.").strip()
+    if not core.endswith("?"):
         raise ValueError("outro: the very last sentence must be a question for the comments")
 
 
@@ -742,6 +743,12 @@ def build_reel(draft: Reel, stories: list[dict], bulletin: bool = False) -> dict
         raise ValueError("the title or caption has a number that is not in the facts")
     if len(caption) > 900:
         raise ValueError("the caption is too long")
+    # Append mandatory channel sign-off cleanly on final outro section.
+    signoff = "അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."
+    if not sections[-1]["tts_text"].endswith(signoff):
+        sep = "" if sections[-1]["tts_text"].endswith((".", "!", "?")) else "."
+        sections[-1]["tts_text"] = f"{sections[-1]['tts_text']}{sep} {signoff}"
+        sections[-1]["display_text"] = f"{sections[-1]['display_text']}{sep} {signoff}"
     return {"sections": sections, "title": title, "caption": caption, "hashtags": " ".join(tags)}
 
 
@@ -802,6 +809,12 @@ def build_bulletin(draft: Bulletin, stories: list[dict],
         raise ValueError("a description is required")
     if _numbers(f"{title} {description}") - allowed_numbers(everything):
         raise ValueError("the title or description has a number that is not in the facts")
+    # Append mandatory channel sign-off cleanly on final outro section.
+    signoff = "അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."
+    if not sections[-1]["tts_text"].endswith(signoff):
+        sep = "" if sections[-1]["tts_text"].endswith((".", "!", "?")) else "."
+        sections[-1]["tts_text"] = f"{sections[-1]['tts_text']}{sep} {signoff}"
+        sections[-1]["display_text"] = f"{sections[-1]['display_text']}{sep} {signoff}"
     return {"sections": sections, "title": title,
             "description": re.sub(r"[<>#]", "", description),
             "tags": [_clean(tag) for tag in draft.tags if _clean(tag)][:12]}
