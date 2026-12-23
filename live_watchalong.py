@@ -101,7 +101,7 @@ RECONNECT_WAIT_MIN = 3  # wait 3-5 seconds before auto-reconnecting dropped ffmp
 RECONNECT_WAIT_MAX = 5
 LISTEN_RATE = 16_000
 COMMENT_LENGTH = (100, 420)  # concise real-time spoken Malayalam bursts
-MAX_RESTARTS = 200  # continuous 6-hour RTMP resilience without terminating mid-broadcast
+MAX_RESTARTS = 500  # continuous 6-hour RTMP resilience without terminating mid-broadcast
 AUDIO_ONLY_RE = re.compile(r"\.(?:mp3|aac|ogg|wav|flac|m4a|opus)(?:$|\?)", re.I)
 VIDEO_EXT_RE = re.compile(r"\.(?:mp4|mkv|mov|webm|ts|m4v|avi)(?:$|\?)", re.I)
 OPENING = ("ടെക് ന്യൂ ട്രെൻഡ് മലയാളം ലൈവ് കവറേജ് ആരംഭിക്കുന്നു... ലോഞ്ചിലെ ഓരോ നിർണായക നിമിഷവും "
@@ -366,12 +366,18 @@ class Listener(threading.Thread):
             heard_any = False
             exit_code = None
             if self.process is not None:
-                while data := self.process.stdout.read(size):
-                    heard_any = True
-                    self.on_hold = False
-                    if len(data) > 5 * LISTEN_RATE * 2:
-                        self._keep(data)
-                exit_code = self.process.wait()
+                try:
+                    while data := self.process.stdout.read(size):
+                        heard_any = True
+                        self.on_hold = False
+                        if len(data) > 5 * LISTEN_RATE * 2:
+                            self._keep(data)
+                except OSError as error:
+                    print(f"  Official audio read error ({error}); switching to standby & reconnecting")
+                finally:
+                    if self.process.poll() is None:
+                        self.process.kill()
+                    exit_code = self.process.wait()
             if self.stopping or self.local:
                 return
             # Graceful hold/reconnect loop: never abruptly kill the broadcast if official feed pauses.
@@ -388,7 +394,7 @@ class Listener(threading.Thread):
                     self.address = refreshed
                     self.has_video = True
                     self.on_hold = False
-            except PipelineError as error:
+            except (PipelineError, OSError) as error:
                 print(f"  Reconnect check waiting ({str(error)[:120]}); continuing graceful standby")
                 continue
 
@@ -954,13 +960,22 @@ class Stage:
         live_video = self.video_feed.latest() if self.video_feed else None
         if live_video is not None:
             self.last_video_frame = live_video
-        if self.last_video_frame is None:
+        feed_stalled = (
+            self.allow_standby
+            and self.video_feed is not None
+            and getattr(self.video_feed, "last_frame_at", 0.0) > 0
+            and (time.monotonic() - self.video_feed.last_frame_at) > VIDEO_STALL_SECONDS
+        )
+        if feed_stalled:
+            frame = self.standby_frame.copy()
+        elif self.last_video_frame is None:
             if self.allow_standby:
                 self.last_video_frame = self.standby_frame.copy()
+                frame = self.last_video_frame.copy()
             else:
                 raise PipelineError("No live launch video frame available to render")
-
-        frame = self.last_video_frame.copy()
+        else:
+            frame = self.last_video_frame.copy()
         _blend_band(frame, 0, self.TOP_H, self.top_rgb, self.top_alpha)
         # 100% solid opaque elevated rolling bottom ticker (Sponsorship / active Deals)
         frame[SIZE[1] - self.BOTTOM_H:] = self.ticker.render(number, force_mode=force_ticker_mode)

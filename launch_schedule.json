@@ -1,6 +1,6 @@
 {
   "channel": "@technewtrendml",
-  "live_status": "ready_for_avio_vega_c_dec23",
+  "live_status": "standby_for_spacex_falcon9_starlink_15_21",
   "policy": {
     "official_sources_only": [
       "SpaceX",
@@ -15,19 +15,34 @@
     "voice": "ml-IN-Chirp3-HD-Puck",
     "show_subtitles": false,
     "max_continuous_timeout_minutes": 355,
+    "default_broadcast_minutes": 340,
+    "auto_reconnect_seconds": "3-5",
+    "standby_fallback": true,
     "ticker_speed_px_sec": 54.0,
     "mandatory_signoff": "അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."
   },
   "queued_launches": [
     {
-      "id": "avio-vega-c-dec-23",
-      "event": "Avio Vega-C Launch",
-      "target_qatar_time": "2026-12-23 12:44 +03:00",
-      "target_utc": "2026-12-23 09:44 UTC",
+      "id": "spacex-falcon9-starlink-15-21-dec23",
+      "event": "SpaceX Falcon 9 — Starlink Group 15-21 (27 Satellites + Droneship Landing)",
+      "target_qatar_time": "2026-12-23 23:02 +03:00",
+      "target_utc": "2026-12-23 20:02 UTC",
+      "webcast_expected_qatar_time": "2026-12-23 22:45 +03:00",
+      "official_source": "SpaceX",
+      "launch_site": "SLC-4E, Vandenberg Space Force Base, California",
+      "seo_title": "SpaceX Falcon 9 Starlink 15-21 Launch LIVE | Malayalam Commentary | @technewtrendml",
+      "minutes": 340,
+      "status": "next_up_tonight"
+    },
+    {
+      "id": "avio-vega-c-vv31-iride",
+      "event": "Avio Vega-C VV31 (IRIDE-1 Nimbus SAR Satellites)",
+      "original_qatar_time": "2026-12-23 12:44 +03:00",
       "official_source": "Avio",
       "allowed_fallback_official_sources": ["Arianespace", "ESA"],
       "seo_title": "Avio Vega-C Rocket Launch LIVE | Malayalam Commentary | @technewtrendml",
-      "status": "next_up_ready"
+      "status": "postponed_pending_new_date",
+      "delay_reason": "Postponed by Avio/CNES after preceding Ariane 6 VA272 launch at Kourou was delayed by high-altitude winds; rocket and satellites safe."
     }
   ],
   "completed_launches": [
