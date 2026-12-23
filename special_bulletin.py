@@ -261,13 +261,15 @@ def _select_broll_files(explicit: str = "") -> list[Path]:
         list((ROOT / "work" / "starship_media").glob("*.mp4"))
         + list((ROOT / "work" / "live_video").glob("*.mp4"))
     )
-    if not candidates:
-        raise PipelineError("No local B-roll video found. Provide --broll <video.mp4>.")
-    return candidates[:3]
+    if candidates:
+        return candidates[:3]
+    from brand_clip import brand_clip
+    return [brand_clip()]
 
 
 def _render_broll_track(clips: list[Path], size: tuple[int, int], frames: int, out_mp4: Path) -> Path:
     """Create a muted (-an), outer-edge logo-cropped continuous B-roll video matching target frames."""
+    SPECIAL_WORK.mkdir(parents=True, exist_ok=True)
     w, h = size
     per = max(FPS * 4, frames // len(clips) + FPS)
     parts = []

@@ -329,12 +329,15 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
         attempts=3, label=f"tts_{day_key}", notify_on_fail=False,
     )
     voice_chunks = []
-    for wav in raw_wavs:
-        voice_chunks.append(_decode(wav, 1))
-        voice_chunks.append(np.zeros(int(SAMPLE_RATE * 0.35), np.float32))
+    pause = np.zeros(int(SAMPLE_RATE * 0.40), np.float32)
+    for idx, wav in enumerate(raw_wavs):
+        norm = tts_dir / f"norm_{idx}.wav"
+        run_ffmpeg("-i", wav, "-af", "loudnorm=I=-14:TP=-1.5:LRA=7", "-ar", SAMPLE_RATE, norm)
+        voice_chunks.append(_decode(norm, 1)[:, 0])
+        voice_chunks.append(pause)
     full_voice = np.concatenate(voice_chunks)
-    total_frames = max(sb.FPS * 8, int(len(full_voice) / SAMPLE_RATE * sb.FPS))
-    levels = np.round(mouth_openness(full_voice, SAMPLE_RATE, sb.FPS, total_frames) * 4).astype(int)
+    total_frames = max(sb.FPS * 8, int(np.ceil(len(full_voice) / SAMPLE_RATE * sb.FPS)))
+    levels = (mouth_openness(full_voice, SAMPLE_RATE, sb.FPS, total_frames) * (sb.LEVELS - 1)).round().astype(int)
 
     theme_path = theme_file()
     if theme_path:
