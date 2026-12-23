@@ -207,17 +207,26 @@ def get_own_channel_id(token: str) -> str:
 
 def fetch_recent_comments(token: str, channel_id: str, limit: int = 40) -> list[dict]:
     """Fetch recent top-level comment threads across all videos on @technewtrendml."""
-    data = youtube._request(
-        "GET", f"{youtube.API_URL}/commentThreads",
-        params={
-            "part": "snippet,replies",
-            "allThreadsRelatedToChannelId": channel_id,
-            "order": "time",
-            "maxResults": min(max(limit, 1), 100),
-            "textFormat": "plainText",
-        },
-        headers={"Authorization": f"Bearer {token}"},
-    ).json()
+    try:
+        data = youtube._request(
+            "GET", f"{youtube.API_URL}/commentThreads",
+            params={
+                "part": "snippet,replies",
+                "allThreadsRelatedToChannelId": channel_id,
+                "order": "time",
+                "maxResults": min(max(limit, 1), 100),
+                "textFormat": "plainText",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        ).json()
+    except PipelineError as error:
+        if "insufficient" in str(error).lower() or "403" in str(error) or "scope" in str(error).lower():
+            print(
+                "  Comment replier waiting for OAuth refresh: YOUTUBE_TOKEN_JSON needs youtube.force-ssl scope. "
+                "Run `python auth_youtube.py` once and update the YOUTUBE_TOKEN_JSON secret."
+            )
+            return []
+        raise
     threads = []
     for item in data.get("items", []):
         top = (item.get("snippet") or {}).get("topLevelComment") or {}

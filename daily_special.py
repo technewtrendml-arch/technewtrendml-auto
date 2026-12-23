@@ -270,11 +270,22 @@ def generate_daily_script(day_key: str, dry_run: bool = False, writer: Writer | 
         m_high=spec["target_minutes"][1],
     ) + "\n\nCONTEXT:\n" + json.dumps(context, ensure_ascii=False)
 
+    last_error = {"msg": ""}
+
     def _ask(_attempt: int) -> dict:
         llm = writer or Writer(live=True)
-        raw = llm.reply(prompt, DailyScriptDraft, rounds=1)
-        parsed = DailyScriptDraft.model_validate_json(_json_object(raw))
-        return validate_daily_script(parsed.model_dump(), day_key)
+        feedback = (
+            f"\n\nPREVIOUS DRAFT REJECTED ({last_error['msg']}). "
+            "Fix that exact issue: keep title <= 58 chars combining searchable English product/brand words "
+            "+ a crisp Malayalam phrase, use digits (not Malayalam number words), and end with അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."
+        ) if last_error["msg"] else ""
+        try:
+            raw = llm.reply(prompt + feedback, DailyScriptDraft, rounds=1)
+            parsed = DailyScriptDraft.model_validate_json(_json_object(raw))
+            return validate_daily_script(parsed.model_dump(), day_key)
+        except (PipelineError, ValueError) as err:
+            last_error["msg"] = str(err)[:220]
+            raise
 
     return qg.retry_with_backoff(_ask, attempts=3, label=f"daily_special_script_{day_key}", notify_on_fail=not dry_run)
 
