@@ -1187,7 +1187,7 @@ def main() -> int:
         import quality_gate as qg
         qg.enforce_script_quality(
             title=producer.seo_title,
-            segments=[producer.opening or OPENING],
+            segments=[producer.opening_text or OPENING],
             require_signoff=False,
             require_subtitles_off=not options.test,
             source_audio_muted=True,
