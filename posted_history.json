@@ -745,5 +745,41 @@
     "platform": "youtube_short",
     "media_id": "iQztvAS1ces",
     "posted_at": "2026-12-24T05:31:02+00:00"
+  },
+  {
+    "url": "androidauthority.com/how-to-check-ai-generated-photos-3747604",
+    "title": "How to check if a photo is AI-generated using Google’s free tools",
+    "normalized_title": "ai check free generated google if photo s tools using",
+    "source": "Android Authority",
+    "platform": "youtube",
+    "media_id": "mJ6lGuvdE4k",
+    "posted_at": "2026-12-24T12:04:34+00:00"
+  },
+  {
+    "url": "motor1.com/news/820017/tesla-cybercab-first-driverless-delivery",
+    "title": "Tesla Cybercab Makes History With First Fully Autonomous Customer Delivery",
+    "normalized_title": "autonomous customer cybercab delivery first fully history makes tesla",
+    "source": "Motor1",
+    "platform": "youtube",
+    "media_id": "mJ6lGuvdE4k",
+    "posted_at": "2026-12-24T12:04:34+00:00"
+  },
+  {
+    "url": "bleepingcomputer.com/news/security/microsoft-shares-mitigations-for-unpatched-windows-smb-flaw",
+    "title": "Microsoft shares mitigations for unpatched Windows SMB flaw",
+    "normalized_title": "flaw microsoft mitigations shares smb unpatched windows",
+    "source": "BleepingComputer",
+    "platform": "youtube",
+    "media_id": "mJ6lGuvdE4k",
+    "posted_at": "2026-12-24T12:04:34+00:00"
+  },
+  {
+    "url": "science.nasa.gov/missions/hubble/nasas-hubble-telescope-spots-host-star-stripping-planets-atmosphere",
+    "title": "NASA’s Hubble Telescope Spots Host Star Stripping Planet’s Atmosphere",
+    "normalized_title": "atmosphere host hubble nasa planet s spots star stripping telescope",
+    "source": "NASA",
+    "platform": "youtube",
+    "media_id": "mJ6lGuvdE4k",
+    "posted_at": "2026-12-24T12:04:34+00:00"
   }
 ]
