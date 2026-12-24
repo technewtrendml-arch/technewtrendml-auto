@@ -110,9 +110,14 @@ def validate_special_script(data: dict) -> dict:
         require_subtitles_off=False,  # checked at publish time
     )
 
+    thumb_text = pv.validate_thumb_text(str(data.get("thumbnail_text") or ""), fallback="വലിയ വാർത്ത!")
+    thumb_badge = str(data.get("thumbnail_badge") or "BREAKING")[:22]
+    qg.assert_no_missing_glyphs(thumb_badge, label="special thumbnail badge")
     return {
         "title": title,
         "headline": headline,
+        "thumbnail_text": thumb_text,
+        "thumbnail_badge": thumb_badge,
         "source": source,
         "description": description,
         "tags": [str(t).strip() for t in (data.get("tags") or []) if str(t).strip()][:15],
@@ -295,12 +300,26 @@ def render_special_bulletin(script_path: Path, fmt: str = "wide", broll_path: st
     out_name = f"special_bulletin_{fmt}.mp4"
     out_file = OUTPUT_DIR / out_name
 
-    if dry_run:
-        # Render verification preview PNGs for BOTH Sponsorship ticker and active Deal ticker.
+    # Fetch real product/topic photo for high-CTR 1280x720 thumbnail (with offline demo fallback on dry-run)
+    thumb_file = SPECIAL_WORK / f"special_bulletin_{fmt}_thumbnail.jpg"
+    prod_imgs = pv.fetch_product_images(script.get("broll_queries") or [script["title"]], SPECIAL_WORK / "images", max_images=2)
+    thumb_src = prod_imgs[0] if prod_imgs else None
+    if thumb_src is None:
         broll_files = _select_broll_files(broll_path)
         preview_bg = SPECIAL_WORK / "dryrun_bg.jpg"
         run_ffmpeg("-ss", "1", "-i", broll_files[0], "-vframes", "1", preview_bg)
-        bg = np.array(Image.open(preview_bg).convert("RGB").resize(stage.size, Image.Resampling.LANCZOS), np.uint8)
+        thumb_src = preview_bg
+    pv.render_ctr_thumbnail(
+        thumb_src,
+        script["thumbnail_text"],
+        script["thumbnail_badge"],
+        thumb_file,
+        painter=stage.painter,
+    )
+
+    if dry_run:
+        # Render verification preview PNGs for BOTH Sponsorship ticker and active Deal ticker.
+        bg = np.array(Image.open(thumb_src).convert("RGB").resize(stage.size, Image.Resampling.LANCZOS), np.uint8)
         sponsor_png = SPECIAL_WORK / f"special_preview_{fmt}_sponsor.png"
         Image.fromarray(stage.draw(bg, mouth_level=LEVELS // 2, frame_number=25, force_ticker_mode="sponsor")).save(sponsor_png)
         previews = [str(sponsor_png)]
@@ -308,10 +327,11 @@ def render_special_bulletin(script_path: Path, fmt: str = "wide", broll_path: st
             deal_png = SPECIAL_WORK / f"special_preview_{fmt}_deal.png"
             Image.fromarray(stage.draw(bg, mouth_level=LEVELS // 2, frame_number=25, force_ticker_mode="deal")).save(deal_png)
             previews.append(str(deal_png))
-        print(f"DRY-RUN OK: validated '{script['title']}' ({len(script['segments'])} pure-Malayalam segments, deals_active={stage.ticker.has_deals})")
+        print(f"DRY-RUN OK: validated '{script['title']}' (thumb='{script['thumbnail_text']}' [{script['thumbnail_badge']}], {len(script['segments'])} pure-Malayalam segments, deals_active={stage.ticker.has_deals})")
+        print(f"Thumbnail: {thumb_file}")
         for p in previews:
             print(f"Preview frame: {p}")
-        return {"script": script, "previews": previews, "dry_run": True}
+        return {"script": script, "thumbnail": str(thumb_file), "previews": previews, "dry_run": True}
 
     # Synthesize pure Malayalam voice via Google Cloud ml-IN-Chirp3-HD-Puck
     texts = [amounts_in_words(seg["tts_text"]) for seg in script["segments"]]
@@ -380,6 +400,7 @@ def render_special_bulletin(script_path: Path, fmt: str = "wide", broll_path: st
                     description=script["description"],
                     tags=script["tags"],
                     short=(fmt == "short"),
+                    thumbnail_path=thumb_file if fmt == "wide" else None,
                 ),
                 attempts=3, label=yt_label, notify_on_fail=False,
             )

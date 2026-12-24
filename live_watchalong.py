@@ -653,9 +653,18 @@ def groq_comment(wav_bytes: bytes, prompt: str) -> str | None:
 
 
 def seo_live_title(title: str, topic: str = "SPACE") -> str:
-    """Format an SEO-friendly YouTube live title with high-search keywords up front (<= 100 chars)."""
-    clean = studio.english_only(title, f"{topic} Live Event") or f"{topic} Live Event"
-    clean = re.sub(r"\s+", " ", clean).strip(" -|:")
+    """Format a high-CTR YouTube live title (hook-first 55-65 chars before @technewtrendml tag, <= 100 chars)."""
+    raw = re.sub(r"\s+", " ", str(title or "")).strip(" -|:")
+    if not raw:
+        raw = f"{topic} Live Event"
+    # Support Malayalam hook-first live titles cleanly while keeping English SEO compatibility
+    if re.search(r"[\u0d00-\u0d7f]", raw):
+        if "@technewtrendml" in raw.lower():
+            return raw[:100].rstrip(" -|")
+        core = raw[:65].rstrip(" -|")
+        suffix = " | @technewtrendml"
+        return f"{core}{suffix}" if len(core) + len(suffix) <= 100 else core
+    clean = studio.english_only(raw, f"{topic} Live Event") or f"{topic} Live Event"
     if "|" in clean and re.search(r"\bmalayalam\b", clean, re.I):
         return clean[:100].rstrip(" -|")
     base = re.sub(r"\s+\blive\b$", "", clean, flags=re.I).strip(" -|:")
@@ -664,6 +673,21 @@ def seo_live_title(title: str, topic: str = "SPACE") -> str:
         return f"{base}{suffix}"
     short_suffix = " Live | Malayalam Commentary"
     return f"{base[:100 - len(short_suffix)].rstrip(' -|')}{short_suffix}"
+
+
+def render_live_thumbnail(frame_or_img: Path | np.ndarray, thumb_text: str,
+                          out_path: Path | None = None, accent: str = "") -> Path:
+    """Generate a high-CTR 1280x720 LIVE thumbnail (red LIVE badge, 2-4 bold Malayalam words, clear timestamp corner)."""
+    import product_visuals as pv
+    target = out_path or (OUTPUT_DIR / "live_thumbnail.jpg")
+    if isinstance(frame_or_img, np.ndarray):
+        tmp_src = WORK_DIR / "live_thumb_src.jpg"
+        tmp_src.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(frame_or_img).save(tmp_src, "JPEG", quality=92)
+        src_path = tmp_src
+    else:
+        src_path = Path(frame_or_img)
+    return pv.render_ctr_thumbnail(src_path, thumb_text, "LIVE", target, accent_pill=accent)
 
 
 def banner_title(title: str, topic: str = "SPACE") -> str:

@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 import numpy as np
 import requests
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 import quality_gate as qg
 from captions import TextPainter
@@ -34,7 +34,8 @@ HEADERS = {
 BLOCKED_IMAGE_DOMAINS = (
     "shutterstock", "gettyimages", "alamy", "istockphoto", "dreamstime", "123rf",
     "depositphotos", "vecteezy", "ytimg.com", "youtube.com", "nasaspaceflight",
-    "labpadre", "everydayastronaut", "stock.adobe", "watermark",
+    "labpadre", "everydayastronaut", "stock.adobe", "watermark", "clipart",
+    "greetingsisland", "freepik", "pngtree", "canva.com", "pinterest",
 )
 HTTP_TIMEOUT = 10
 
@@ -149,7 +150,7 @@ def _download_valid_image(url: str, dest: Path, min_w: int = 500, min_h: int = 3
         if not resp.ok or len(resp.content) < 12_000:
             return None
         with Image.open(io.BytesIO(resp.content)) as im:
-            rgb = im.convert("RGB")
+            rgb = im.convert("RGBA").convert("RGB") if im.mode in ("P", "LA", "RGBA") else im.convert("RGB")
             w, h = rgb.size
             if w < min_w or h < min_h:
                 return None
@@ -264,12 +265,12 @@ def fetch_product_images(queries: list[str], out_dir: Path, max_images: int = 4)
             found.append(cached)
             continue
 
-        # Product-specific queries prefer Bing official product photos + Wikimedia first, then Pixabay/Pexels
+        # Prefer verified Wikimedia Commons + Pexels/Pixabay photos first; Bing as last fallback
         candidate_urls = (
-            _search_bing_images(query)
-            + _search_wikimedia(query)
+            _search_wikimedia(query)
             + _search_pexels(query)
             + _search_pixabay(query)
+            + _search_bing_images(query)
         )
         for url in candidate_urls:
             if url in seen_urls:
@@ -483,3 +484,179 @@ def build_showcase_slide(
                               (v_box[2] - v_box[0]) - 56, 28, (255, 255, 255), max_lines=4, line_gap=10)
 
     return canvas
+
+
+def validate_thumb_text(text: str, fallback: str = "വലിയ മാറ്റം!") -> str:
+    """Enforce 2-4 high-impact bold words for YouTube thumbnails (never repeat full title; zero tofu)."""
+    clean = _sanitize_overlay_text(text)
+    words = clean.split()
+    if len(words) > 4:
+        clean = " ".join(words[:4])
+    elif len(words) < 2:
+        clean = fallback
+    qg.assert_no_missing_glyphs(clean, label="thumbnail overlay text")
+    return clean
+
+
+def draw_stroked_text(
+    img: Image.Image,
+    painter: TextPainter,
+    text: str,
+    x: float,
+    y_baseline: float,
+    font_size: int,
+    fill_rgb: tuple[int, int, int],
+    *,
+    stroke_px: int = 7,
+    shadow_offset: tuple[int, int] = (5, 7),
+    max_width: int | None = None,
+    min_size: int = 38,
+    label: str = "thumbnail text",
+) -> tuple[int, float]:
+    """Draw bold HarfBuzz Malayalam+English text with heavy dark stroke & drop shadow for max mobile CTR."""
+    clean = _sanitize_overlay_text(text)
+    if not clean:
+        return font_size, 0.0
+    qg.assert_no_missing_glyphs(clean, label=label)
+
+    size = font_size
+    while max_width and painter.width(clean, size) > max_width and size > min_size:
+        size -= 3
+    mask = Image.new("L", img.size, 0)
+    painter.draw(mask, clean, x, y_baseline, size)
+
+    # Heavy black outline stroke via MaxFilter dilation + soft drop shadow
+    k = max(3, (stroke_px * 2) | 1)
+    stroke_mask = mask.filter(ImageFilter.MaxFilter(k))
+    shadow_mask = Image.new("L", img.size, 0)
+    shadow_mask.paste(stroke_mask, shadow_offset)
+    shadow_mask = shadow_mask.filter(ImageFilter.GaussianBlur(4))
+
+    base = img.convert("RGBA")
+    shadow_layer = Image.new("RGBA", img.size, (0, 0, 0, 220))
+    shadow_layer.putalpha(shadow_mask)
+    base = Image.alpha_composite(base, shadow_layer)
+
+    stroke_layer = Image.new("RGBA", img.size, (4, 8, 18, 255))
+    stroke_layer.putalpha(stroke_mask)
+    base = Image.alpha_composite(base, stroke_layer)
+
+    fill_layer = Image.new("RGBA", img.size, (*fill_rgb, 255))
+    fill_layer.putalpha(mask)
+    base = Image.alpha_composite(base, fill_layer)
+
+    if img.mode == "RGBA":
+        img.paste(base)
+    else:
+        img.paste(base.convert("RGB"))
+    return size, painter.width(clean, size)
+
+
+def render_ctr_thumbnail(
+    product_img_path: Path,
+    thumb_text: str,
+    badge: str,
+    out_path: Path,
+    *,
+    accent_pill: str = "",
+    painter: TextPainter | None = None,
+) -> Path:
+    """Render a 1280x720 avatar-free high-CTR YouTube thumbnail:
+    - Strictly NO AI avatar / presenter cutout anywhere on the thumbnail
+    - High-contrast dark studio backdrop + LARGE real news-relevant visual/product photo
+    - Crisp red top-left badge (BREAKING / INDIA vs QATAR / LIVE)
+    - 2-4 bold HarfBuzz Malayalam/English words (bright yellow #FFD700 + white, heavy dark stroke/shadow)
+    - Bottom-right corner kept 100% clear for YouTube duration timestamp
+    - Zero tofu/missing glyphs enforced via Quality Gate.
+    """
+    src_path = Path(product_img_path)
+    if any(tok in src_path.name.lower() for tok in ("anchor_", "avatar", "presenter", "head.png")):
+        raise PipelineError(
+            f"Pre-publish quality gate failed: AI avatar/presenter image '{src_path.name}' is strictly forbidden on thumbnails"
+        )
+    tp = painter or TextPainter()
+    w, h = 1280, 720
+    clean_text = validate_thumb_text(thumb_text)
+    clean_badge = _sanitize_overlay_text(badge or "BREAKING").upper()[:22]
+    qg.assert_no_missing_glyphs(clean_badge, label="thumbnail badge")
+    clean_accent = _sanitize_overlay_text(accent_pill)[:24] if accent_pill else ""
+    if clean_accent:
+        qg.assert_no_missing_glyphs(clean_accent, label="thumbnail accent")
+
+    # 1. High-contrast dark radial backdrop
+    yy, xx = np.mgrid[0:h, 0:w]
+    glow_r = np.exp(-(((xx - w * 0.74) / 420.0) ** 2 + ((yy - h * 0.48) / 340.0) ** 2))
+    glow_l = np.exp(-(((xx - w * 0.16) / 340.0) ** 2 + ((yy - h * 0.22) / 260.0) ** 2))
+    arr = np.zeros((h, w, 3), np.float32)
+    arr[:, :, 0] = 5 + 32 * glow_l + 18 * glow_r
+    arr[:, :, 1] = 10 + 18 * glow_l + 68 * glow_r
+    arr[:, :, 2] = 24 + 48 * glow_l + 128 * glow_r
+    canvas = Image.fromarray(arr.clip(0, 255).astype(np.uint8))
+
+    # 2. Large real product photo seamlessly blended into right/center (leaving bottom-right timestamp area clean dark!)
+    with Image.open(product_img_path) as raw_im:
+        prod = ImageOps.fit(raw_im.convert("RGB"), (820, 620), Image.Resampling.LANCZOS)
+    # Feather left edge into dark backdrop and subtly darken bottom-right timestamp corner (x>1010, y>585)
+    alpha = np.full((620, 820), 255.0, np.float32)
+    alpha[:, :210] = np.linspace(0.0, 255.0, 210)[None, :]
+    alpha[-125:, -290:] *= np.linspace(1.0, 0.25, 125)[:, None]
+    alpha_mask = Image.fromarray(alpha.clip(0, 255).astype(np.uint8))
+    canvas.paste(prod, (w - 820, 40), alpha_mask)
+
+    # Extra subtle left-side dark scrim so bold yellow/white text has maximum contrast on mobile feeds
+    scrim_arr = np.zeros((h, w, 4), np.uint8)
+    fade_x = np.clip(1.0 - np.linspace(0.0, 1.0, 740), 0.0, 1.0) ** 1.3
+    scrim_arr[:, :740, 0] = 4
+    scrim_arr[:, :740, 1] = 9
+    scrim_arr[:, :740, 2] = 22
+    scrim_arr[:, :740, 3] = (fade_x * 225).astype(np.uint8)[None, :]
+    canvas = Image.alpha_composite(canvas.convert("RGBA"), Image.fromarray(scrim_arr)).convert("RGB")
+    draw = ImageDraw.Draw(canvas)
+
+    # Top thin broadcast accent line
+    draw.rectangle((0, 0, w, 6), fill=(220, 24, 42))
+
+    # 3. Crisp Red Badge (top-left)
+    badge_w = max(210, min(480, int(tp.width(clean_badge, 32)) + 64))
+    draw.rounded_rectangle((46, 38, 46 + badge_w, 102), radius=14, fill=(214, 20, 38))
+    draw_shaped_text(canvas, tp, clean_badge, 46 + badge_w / 2, 82, 32, (255, 255, 255),
+                     max_width=badge_w - 32, align="center", label="thumbnail badge")
+
+    # 4. Split 2-4 high-impact bold words into 2 balanced punchy lines (Line 1 Bright Yellow, Line 2 Crisp White)
+    words = clean_text.split()
+    if len(words) <= 2:
+        lines = [words[0], words[1]] if len(words) == 2 else [clean_text]
+    elif len(words) == 3:
+        lines = [" ".join(words[:2]), words[2]] if len(words[0]) <= 4 else [words[0], " ".join(words[1:])]
+    else:
+        lines = [" ".join(words[:2]), " ".join(words[2:])]
+
+    max_text_w = 640
+    y_cursor = 260 if len(lines) == 2 else 340
+    colors = [(255, 215, 0), (255, 255, 255)]  # Bright Yellow (#FFD700) + Crisp White
+    for idx, line in enumerate(lines):
+        used_sz, _ = draw_stroked_text(
+            canvas, tp, line, 48, y_cursor, 104 if idx == 0 else 92,
+            colors[idx % len(colors)], stroke_px=8, max_width=max_text_w, min_size=52,
+            label=f"thumbnail line {idx + 1}",
+        )
+        y_cursor += int(used_sz * 1.24) + 18
+
+    # Optional crisp sub-accent pill below bold text (kept strictly on left half, well clear of bottom-right!)
+    if clean_accent:
+        pill_y = min(538, y_cursor - 20)
+        aw = min(560, int(tp.width(clean_accent, 28)) + 48)
+        draw.rounded_rectangle((48, pill_y, 48 + aw, pill_y + 52), radius=12,
+                               fill=(14, 116, 144), outline=(125, 211, 252), width=2)
+        draw_shaped_text(canvas, tp, clean_accent, 48 + aw / 2, pill_y + 36, 28, (255, 255, 255),
+                         max_width=aw - 24, align="center", label="thumbnail accent")
+
+    # 5. @technewtrendml brand mark strictly at bottom-left (bottom-right corner 100% CLEAR for YouTube timestamp!)
+    draw.rounded_rectangle((48, h - 78, 314, h - 28), radius=25,
+                           fill=(8, 18, 38), outline=(56, 189, 248), width=2)
+    draw_shaped_text(canvas, tp, "@technewtrendml", 181, h - 44, 24, (224, 242, 254),
+                     max_width=240, align="center", label="thumbnail handle")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_path, "JPEG", quality=92, optimize=True)
+    return out_path

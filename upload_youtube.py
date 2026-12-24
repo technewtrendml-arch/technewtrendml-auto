@@ -266,16 +266,18 @@ def post_pinned_comment(video_id: str, token: str) -> str:
         return ""
 
 
-def _set_thumbnail(video_id: str, token: str) -> None:
+def _set_thumbnail(video_id: str, token: str, thumb_file: Path | None = None) -> None:
     """Add the thumbnail. The video is up already, so a problem here is only reported."""
-    if not THUMBNAIL_FILE.exists():
+    target = Path(thumb_file) if thumb_file else THUMBNAIL_FILE
+    if not target.exists():
         return
     try:
-        _request("POST", THUMBNAIL_URL, params={"videoId": video_id}, data=THUMBNAIL_FILE.read_bytes(),
+        _request("POST", THUMBNAIL_URL, params={"videoId": video_id}, data=target.read_bytes(),
                  headers={"Authorization": f"Bearer {token}", "Content-Type": "image/jpeg"})
+        print(f"  Thumbnail uploaded: {target.name}")
     except PipelineError as error:
         print(f"  The thumbnail was not set ({error}). Verify your phone at youtube.com/verify, "
-              f"or add {THUMBNAIL_FILE.name} in YouTube Studio")
+              f"or add {target.name} in YouTube Studio")
 
 
 def upload_bulletin(script: dict, dry_run: bool) -> str | None:
@@ -287,7 +289,8 @@ def upload_short(script: dict, dry_run: bool) -> str | None:
 
 
 def upload_file(video_path: Path, title: str, description: str,
-                tags: list[str] | None = None, short: bool = False) -> str:
+                tags: list[str] | None = None, short: bool = False,
+                thumbnail_path: Path | None = None) -> str:
     """Upload a standalone rendered video/Short (e.g. Special Bulletin) to @technewtrendml."""
     file = Path(video_path)
     if not file.is_file():
@@ -340,6 +343,8 @@ def upload_file(video_path: Path, title: str, description: str,
     if not start.headers.get("Location"):
         raise PipelineError("YouTube did not start the upload")
     video_id = _send(start.headers["Location"], token, file)
+    if thumbnail_path and not short:
+        _set_thumbnail(video_id, token, thumbnail_path)
     post_pinned_comment(video_id, token)
     print(f"Uploaded: https://youtu.be/{video_id} ({privacy})")
     return f"https://youtu.be/{video_id}"

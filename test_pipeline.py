@@ -1874,6 +1874,26 @@ class Live(unittest.TestCase):
         )
         self.assertEqual(good_end_issues, [])
 
+        # High-CTR thumbnail generator: enforces 2-4 words, zero tofu, 1280x720 JPEG, Malayalam live titles.
+        import product_visuals as pv
+        self.assertEqual(len(pv.validate_thumb_text("₹22,000 ലാഭം! വാങ്ങണോ ഒഴിവാക്കണോ ഇപ്പോൾ").split()), 4)
+        self.assertIn("@technewtrendml", live.seo_live_title("27 സാറ്റലൈറ്റുമായി Falcon 9 വിക്ഷേപണം LIVE!"))
+        with tempfile.TemporaryDirectory() as tmp:
+            demo_img = pv.make_demo_product_image(Path(tmp) / "prod.jpg", "iPhone 16 Pro")
+            thumb = pv.render_ctr_thumbnail(demo_img, "₹22,000 ലാഭം!", "INDIA vs QATAR",
+                                            Path(tmp) / "thumb.jpg", accent_pill="₹1,19,900 vs QAR 4,199")
+            self.assertTrue(thumb.is_file() and thumb.stat().st_size > 20_000)
+            with Image.open(thumb) as im:
+                self.assertEqual(im.size, (1280, 720))
+            # Strict NO-AVATAR rule: passing any anchor/avatar image to thumbnail generator is rejected.
+            with self.assertRaises(common.PipelineError):
+                pv.render_ctr_thumbnail(common.ROOT / "assets" / "anchor_base.png", "₹22,000 ലാഭം!",
+                                        "BREAKING", Path(tmp) / "bad_avatar_thumb.jpg")
+        # Daily Special rejects too-short wide drafts (< 1800 chars) BEFORE TTS so 43.9s duration gate never fails.
+        short_thursday = ds._offline_sample_script("thursday", [])
+        with self.assertRaises(ValueError):
+            ds.validate_daily_script(short_thursday, "thursday", enforce_length=True)
+
 
 class Lips(unittest.TestCase):
     rate, fps = 8000, 30

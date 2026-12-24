@@ -515,34 +515,25 @@ def _cutaway_bands(painter: TextPainter, text: str, source: str) -> list[tuple]:
 
 
 def render_thumbnail(script: dict, clips: list[list[dict]]) -> Path:
-    """A 1280x720 picture: the anchor, a frame of the top story and its headline in big letters."""
+    """Avatar-free 1280x720 high-CTR thumbnail: real news/product visual + 2-4 bold words + red badge."""
+    import product_visuals as pv
+
     painter = TextPainter()
     section = next(s for s in script["yt_script"]["sections"] if s["story"] is not None)
+    story = script["stories"][section["story"]]
     clip = clips[section["story"]][0]["path"]
     shot = WORK_DIR / "thumbnail_shot.png"
     if is_brand(clip):
-        shot = BRAND_BACKGROUND  # without the words, which would stand behind the headline
+        fetched = pv.fetch_product_images(
+            [story.get("subject") or story.get("title") or "modern technology gadget"],
+            WORK_DIR / "thumb_images", max_images=1,
+        )
+        shot = fetched[0] if fetched else BRAND_BACKGROUND
     else:
         run_ffmpeg("-ss", f"{_clip_seconds(clip) / 2:.2f}", "-i", clip, "-frames:v", 1, shot)
-    picture = ImageOps.fit(Image.open(shot).convert("RGB"), THUMBNAIL, Image.Resampling.LANCZOS)
-    width, height = THUMBNAIL
-    shade = np.tile((np.linspace(0.15, 1, height) ** 1.3 * 225).astype(np.uint8)[:, None], (1, width))
-    picture.paste((4, 12, 32), mask=Image.fromarray(shade))
-    # The anchor, cut to head and shoulders, melts into the picture on the right.
-    anchor = _anchor(OPEN_FILE).crop((190, 200, 890, 1100)).resize((560, 720), Image.Resampling.LANCZOS)
-    fade = np.full(560, 255.0)
-    fade[-130:] = np.linspace(255, 0, 130)
-    picture.paste(anchor, (0, 0), Image.fromarray(np.tile(fade.astype(np.uint8), (height, 1))))
-    draw = ImageDraw.Draw(picture)
-    draw.polygon([(560, 60), (980, 60), (950, 134), (560, 134)], fill=RED)
-    _write(picture, painter, banner_label("bulletin", bool(script.get("breaking"))), 44, (757, 97), WHITE)
-    area = TextArea(690, 400, (905, 400), 112, 3)
-    picture = Image.alpha_composite(picture.convert("RGBA"), caption_layer(
-        painter, section["headline"], YELLOW, area, THUMBNAIL)).convert("RGB")
-    # YouTube covers the bottom right corner with the length, so the name stays left of it.
-    _write(picture, painter, HANDLE, 34, (740, 672), WHITE)
-    picture.save(THUMBNAIL_FILE, quality=90)
-    return THUMBNAIL_FILE
+    thumb_words = " ".join(str(section.get("headline") or story.get("title") or "വലിയ വാർത്ത!").split()[:4])
+    badge = "BREAKING" if script.get("breaking") else "TECH NEWS"
+    return pv.render_ctr_thumbnail(shot, thumb_words, badge, THUMBNAIL_FILE, painter=painter)
 
 
 def render_bulletin(script: dict, parts: list[dict], clips: list[list[dict]]) -> tuple[Path, list[float]]:
