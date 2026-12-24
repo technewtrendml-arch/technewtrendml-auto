@@ -682,5 +682,41 @@
     "platform": "youtube_short",
     "media_id": "k1_L60cG7RU",
     "posted_at": "2026-12-23T03:30:44+00:00"
+  },
+  {
+    "url": "electrek.co/2026/12/23/another-myth-busted-19-of-19-chinese-cars-scored-5-stars-on-euro-ncap",
+    "title": "Another myth busted: 19 of 19 Chinese cars scored 5 stars on Euro NCAP",
+    "normalized_title": "19 5 another busted cars chinese euro myth ncap scored stars",
+    "source": "Electrek",
+    "platform": "youtube",
+    "media_id": "kA6wSVmE30I",
+    "posted_at": "2026-12-24T01:23:15+00:00"
+  },
+  {
+    "url": "androidauthority.com/aether-android-apps-macos-without-emulator-3749865",
+    "title": "Aether wants to bring Android apps to Macs without relying on emulators",
+    "normalized_title": "aether android apps bring emulators macs relying wants without",
+    "source": "Android Authority",
+    "platform": "youtube",
+    "media_id": "kA6wSVmE30I",
+    "posted_at": "2026-12-24T01:23:15+00:00"
+  },
+  {
+    "url": "therecord.media/moneygram-new-york-state-5-million-settlement",
+    "title": "MoneyGram agrees to $5 million settlement after 2024 cyberattack",
+    "normalized_title": "2024 5 after agrees cyberattack million moneygram settlement",
+    "source": "The Record",
+    "platform": "youtube",
+    "media_id": "kA6wSVmE30I",
+    "posted_at": "2026-12-24T01:23:15+00:00"
+  },
+  {
+    "url": "techcrunch.com/2026/12/23/sam-altman-proposes-a-new-federal-agency-says-ai-safety-requires-the-attention-of-the-federal-government",
+    "title": "Sam Altman proposes a new federal agency, says AI safety ‘requires the attention of the federal government’",
+    "normalized_title": "agency ai altman attention federal government proposes requires safety sam says",
+    "source": "TechCrunch",
+    "platform": "youtube",
+    "media_id": "kA6wSVmE30I",
+    "posted_at": "2026-12-24T01:23:15+00:00"
   }
 ]
