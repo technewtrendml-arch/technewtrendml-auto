@@ -33,7 +33,7 @@ from generate_script import (BANNED_FILLERS_RE, GENERIC_TITLE_RE, THIRD_PARTY_CH
                              _check_title, _clean)
 from lip_sync import LEVELS, MOUTH_BOX, _face_mask, _on_face, mouth_openness, mouth_shapes
 from soundtrack import BED_LEVEL, DUCKED_LEVEL, _decode, loop_music, theme_file, trim_theme
-from spoken import amounts_in_words
+from spoken import prepare_tts_text
 from ticker_bar import RollingTicker
 
 FPS = studio.FPS
@@ -334,7 +334,7 @@ def render_special_bulletin(script_path: Path, fmt: str = "wide", broll_path: st
         return {"script": script, "thumbnail": str(thumb_file), "previews": previews, "dry_run": True}
 
     # Synthesize pure Malayalam voice via Google Cloud ml-IN-Chirp3-HD-Puck
-    texts = [amounts_in_words(seg["tts_text"]) for seg in script["segments"]]
+    texts = [prepare_tts_text(seg["tts_text"]) for seg in script["segments"]]
     raw_wavs = cloud_voice(texts, SPECIAL_WORK)
     voices = []
     pause = np.zeros(int(SAMPLE_RATE * 0.45), np.float32)

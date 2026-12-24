@@ -1894,6 +1894,20 @@ class Live(unittest.TestCase):
         with self.assertRaises(ValueError):
             ds.validate_daily_script(short_thursday, "thursday", enforce_length=True)
 
+        # Strict segment-level device matching: phone rejects laptop/monitor & laptop rejects phone/smartphone; None -> spec card.
+        self.assertEqual(pv.detect_device_category("iPhone 16 Pro smartphone"), "phone")
+        self.assertEqual(pv.detect_device_category("Apple MacBook Air M3 laptop"), "laptop")
+        self.assertFalse(pv.candidate_matches_category("https://example.com/macbook_laptop.jpg", "Apple MacBook laptop on desk", "phone"))
+        self.assertTrue(pv.candidate_matches_category("https://example.com/iphone_16_pro.jpg", "Apple iPhone 16 Pro Titanium smartphone", "phone"))
+        self.assertFalse(pv.candidate_matches_category("https://example.com/galaxy_s24_smartphone.jpg", "Samsung Galaxy S24 smartphone", "laptop"))
+        self.assertTrue(pv.candidate_matches_category("https://example.com/macbook_air_m3.jpg", "Apple MacBook Air M3 laptop", "laptop"))
+        # Clean branded spec card fallback renders cleanly when product_img_path=None (zero mismatched device!).
+        fallback_slide = pv.build_showcase_slide(
+            None, {"product_name": "Galaxy S25 Ultra", "india_price": "₹1,29,999", "highlights": ["Snapdragon 8 Elite"]},
+            (1920, 1080), top_h=96, bottom_h=154, fmt="wide",
+        )
+        self.assertEqual(fallback_slide.size, (1920, 1080))
+
 
 class Lips(unittest.TestCase):
     rate, fps = 8000, 30
@@ -2055,6 +2069,80 @@ class StarshipCoverage(unittest.TestCase):
         self.assertEqual(set(starship.PHASE_CONFIG), {"opening", "orbital"})
         self.assertEqual(len(starship.PHASE_CONFIG["opening"]["chapters"]), 8)
         self.assertEqual(len(starship.PHASE_CONFIG["orbital"]["chapters"]), 8)
+
+
+class Pronunciation(unittest.TestCase):
+    def test_tech_model_pronunciation_normalizer(self):
+        import spoken
+
+        cases = {
+            "Samsung Galaxy S24 Ultra": "സാംസങ് ഗാലക്സി എസ് ട്വന്റിഫോർ അൾട്രാ",
+            "S24": "എസ് ട്വന്റിഫോർ",
+            "S25": "എസ് ട്വന്റിഫൈവ്",
+            "S23": "എസ് ട്വന്റിത്രീ",
+            "S24 Ultra": "എസ് ട്വന്റിഫോർ അൾട്രാ",
+            "iPhone 16": "ഐഫോൺ സിക്സ്റ്റീൻ",
+            "iPhone 16 Pro": "ഐഫോൺ സിക്സ്റ്റീൻ പ്രോ",
+            "iPhone 15": "ഐഫോൺ ഫിഫ്റ്റീൻ",
+            "Pixel 9": "പിക്സൽ നയൻ",
+            "M4": "എം ഫോർ",
+            "M3": "എം ത്രീ",
+            "200 MP": "ടു ഹൺഡ്രഡ് എംപി",
+            "5G": "ഫൈവ് ജി",
+            "4K": "ഫോർ കെ",
+            "Snapdragon 8 Gen 3": "സ്നാപ്ഡ്രാഗൺ എയ്റ്റ് ജെൻ ത്രീ",
+            "സാംസങ് ഗാലക്സി എസ് 24 അൾട്രാ": "സാംസങ് ഗാലക്സി എസ് ട്വന്റിഫോർ അൾട്രാ",
+            "ഐഫോൺ 16 പ്രോയിൽ 5ജി, 4കെ സപ്പോർട്ട്": "ഐഫോൺ സിക്സ്റ്റീൻ പ്രോയിൽ ഫൈവ് ജി, ഫോർ കെ സപ്പോർട്ട്",
+            "മാക്ബുക്ക് എയർ എം 4, 200 മെഗാപിക്സൽ ക്യാമറ": "മാക്ബുക്ക് എയർ എം ഫോർ, ടു ഹൺഡ്രഡ് മെഗാപിക്സൽ ക്യാമറ",
+            "8 ജെൻ 3 പ്രോസസർ, 120Hz, 5000mAh": "എയ്റ്റ് ജെൻ ത്രീ പ്രോസസർ, വൺ ട്വന്റി ഹെർട്സ്, ഫൈവ് തൗസൻഡ് എംഎഎച്ച്",
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                got = spoken.normalize_tech_pronunciation(raw)
+                self.assertEqual(got, expected)
+                self.assertNotIn("ഇരുപത്തിനാല്", got)
+                # Idempotent: running a second time must not alter already-normalized output
+                self.assertEqual(spoken.normalize_tech_pronunciation(got), got)
+
+        # Prices and years stay untouched by normalize_tech_pronunciation, then amounts_in_words handles prices
+        mixed = "Samsung Galaxy S24 Ultra 2026-ൽ 1,19,999 രൂപയ്ക്ക് 5G, 200 MP ക്യാമറയോടെ."
+        tts_ready = spoken.prepare_tts_text(mixed)
+        self.assertIn("സാംസങ് ഗാലക്സി എസ് ട്വന്റിഫോർ അൾട്രാ", tts_ready)
+        self.assertIn("ഫൈവ് ജി", tts_ready)
+        self.assertIn("ടു ഹൺഡ്രഡ് എംപി", tts_ready)
+        self.assertIn("2026-ൽ", tts_ready)
+        self.assertIn("ഒരു ലക്ഷത്തി", tts_ready)
+
+    def test_cloud_voice_normalizes_before_gcp_without_mutating_caller_cards(self):
+        import fetch_media
+        import wave
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24_000)
+            wf.writeframes(b"\x00\x00" * 2400)
+        dummy_wav = buf.getvalue()
+
+        sent_texts = []
+
+        class _FakeClient:
+            def synthesize_speech(self, *, input, voice, audio_config, timeout):
+                sent_texts.append((voice.name, input.text))
+                return SimpleNamespace(audio_content=dummy_wav)
+
+        card_title = "Samsung Galaxy S24 Ultra"
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(fetch_media, "_cloud_client", return_value=_FakeClient()), \
+                contextlib.redirect_stdout(io.StringIO()):
+            wavs = fetch_media.cloud_voice([card_title], Path(folder))
+            self.assertEqual(len(wavs), 1)
+            self.assertTrue(wavs[0].exists())
+        self.assertEqual(sent_texts[0][0], "ml-IN-Chirp3-HD-Puck")
+        self.assertEqual(sent_texts[0][1], "സാംസങ് ഗാലക്സി എസ് ട്വന്റിഫോർ അൾട്രാ")
+        # Caller on-screen string remains untouched
+        self.assertEqual(card_title, "Samsung Galaxy S24 Ultra")
 
 
 if __name__ == "__main__":

@@ -234,3 +234,347 @@ def to_english(text: str, facts: str = "") -> str:
     names = name_numbers(facts)
     return re.sub(rf"({NUMBER})(?!\s?(?:ലക്ഷ|കോടി|ശതമാന|രൂപ|ഡോള|-ന്))",
                   lambda m: say(m) if m.group(1) in names else m.group(), text)
+
+
+# ---------------------------------------------------------------- TTS tech model pronunciation normalizer
+
+_LETTER_TO_ML = {
+    "A": "എ", "B": "ബി", "C": "സി", "D": "ഡി", "E": "ഇ", "F": "എഫ്", "G": "ജി",
+    "H": "എച്ച്", "I": "ഐ", "J": "ജെ", "K": "കെ", "L": "എൽ", "M": "എം", "N": "എൻ",
+    "O": "ഓ", "P": "പി", "Q": "ക്യു", "R": "ആർ", "S": "എസ്", "T": "ടി", "U": "യു",
+    "V": "വി", "W": "ഡബ്ല്യു", "X": "എക്സ്", "Y": "വൈ", "Z": "സെഡ്",
+}
+
+_BRAND_NUM_MAP = {
+    "iphone": "ഐഫോൺ", "ഐഫോൺ": "ഐഫോൺ",
+    "pixel": "പിക്സൽ", "പിക്സൽ": "പിക്സൽ",
+    "oneplus": "വൺപ്ലസ്", "വൺപ്ലസ്": "വൺപ്ലസ്",
+    "xiaomi": "ഷവോമി", "ഷവോമി": "ഷവോമി",
+    "redmi note": "റെഡ്മി നോട്ട്", "റെഡ്മി നോട്ട്": "റെഡ്മി നോട്ട്",
+    "redmi": "റെഡ്മി", "റെഡ്മി": "റെഡ്മി",
+    "nothing phone": "നത്തിംഗ് ഫോൺ", "നത്തിംഗ് ഫോൺ": "നത്തിംഗ് ഫോൺ",
+    "iqoo": "ഐക്യൂ", "ഐക്യൂ": "ഐക്യൂ",
+    "galaxy z fold": "ഗാലക്സി സെഡ് ഫോൾഡ്", "ഗാലക്സി സെഡ് ഫോൾഡ്": "ഗാലക്സി സെഡ് ഫോൾഡ്",
+    "galaxy z flip": "ഗാലക്സി സെഡ് ഫ്ലിപ്പ്", "ഗാലക്സി സെഡ് ഫ്ലിപ്പ്": "ഗാലക്സി സെഡ് ഫ്ലിപ്പ്",
+    "fold": "ഫോൾഡ്", "ഫോൾഡ്": "ഫോൾഡ്",
+    "flip": "ഫ്ലിപ്പ്", "ഫ്ലിപ്പ്": "ഫ്ലിപ്പ്",
+    "watch ultra": "വാച്ച് അൾട്രാ", "വാച്ച് അൾട്രാ": "വാച്ച് അൾട്രാ",
+    "watch series": "വാച്ച് സീരീസ്", "വാച്ച് സീരീസ്": "വാച്ച് സീരീസ്",
+    "watch": "വാച്ച്", "വാച്ച്": "വാച്ച്",
+    "airpods pro": "എയർപോഡ്സ് പ്രോ", "എയർപോഡ്സ് പ്രോ": "എയർപോഡ്സ് പ്രോ",
+    "airpods": "എയർപോഡ്സ്", "എയർപോഡ്സ്": "എയർപോഡ്സ്",
+    "ipad air": "ഐപാഡ് എയർ", "ഐപാഡ് എയർ": "ഐപാഡ് എയർ",
+    "ipad pro": "ഐപാഡ് പ്രോ", "ഐപാഡ് പ്രോ": "ഐപാഡ് പ്രോ",
+    "ipad": "ഐപാഡ്", "ഐപാഡ്": "ഐപാഡ്",
+    "android": "ആൻഡ്രോയിഡ്", "ആൻഡ്രോയിഡ്": "ആൻഡ്രോയിഡ്",
+    "ios": "ഐഒഎസ്", "ഐഒഎസ്": "ഐഒഎസ്",
+    "windows": "വിൻഡോസ്", "വിൻഡോസ്": "വിൻഡോസ്",
+    "gemini": "ജെമിനി", "ജെമിനി": "ജെമിനി",
+    "claude": "ക്ലോഡ്", "ക്ലോഡ്": "ക്ലോഡ്",
+    "llama": "ലാമ", "ലാമ": "ലാമ",
+    "playstation": "പ്ലേസ്റ്റേഷൻ", "പ്ലേസ്റ്റേഷൻ": "പ്ലേസ്റ്റേഷൻ",
+    "switch": "സ്വിച്ച്", "സ്വിച്ച്": "സ്വിച്ച്",
+    "falcon": "ഫാൽക്കൺ", "ഫാൽക്കൺ": "ഫാൽക്കൺ",
+    "flight": "ഫ്ലൈറ്റ്", "ഫ്ലൈറ്റ്": "ഫ്ലൈറ്റ്",
+    "edge": "എഡ്ജ്", "എഡ്ജ്": "എഡ്ജ്",
+    "nord": "നോർഡ്", "നോർഡ്": "നോർഡ്",
+    "find": "ഫൈൻഡ്", "ഫൈൻഡ്": "ഫൈൻഡ്",
+    "gt": "ജിടി", "ജിടി": "ജിടി",
+    "poco": "പോക്കോ", "പോക്കോ": "പോക്കോ",
+    "vivo": "വിവോ", "വിവോ": "വിവോ",
+    "oppo": "ഓപ്പോ", "ഓപ്പോ": "ഓപ്പോ",
+    "realme": "റിയൽമി", "റിയൽമി": "റിയൽമി",
+    "moto": "മോട്ടോ", "മോട്ടോ": "മോട്ടോ",
+    "pad": "പാഡ്", "പാഡ്": "പാഡ്",
+    "buds": "ബഡ്സ്", "ബഡ്സ്": "ബഡ്സ്",
+}
+
+_CHIP_PREFIX_MAP = {
+    "dimensity": "ഡിമെൻസിറ്റി", "ഡിമെൻസിറ്റി": "ഡിമെൻസിറ്റി",
+    "exynos": "എക്സിനോസ്", "എക്സിനോസ്": "എക്സിനോസ്",
+    "rtx": "ആർടിഎക്സ്", "gtx": "ജിടിഎക്സ്", "rx": "ആർഎക്സ്",
+    "ryzen": "റൈസൺ", "റൈസൺ": "റൈസൺ",
+}
+
+_TECH_WORD_MAP = {
+    "samsung": "സാംസങ്",
+    "galaxy": "ഗാലക്സി",
+    "apple": "ആപ്പിൾ",
+    "iphone": "ഐഫോൺ",
+    "macbook": "മാക്ബുക്ക്",
+    "ipad": "ഐപാഡ്",
+    "pixel": "പിക്സൽ",
+    "google": "ഗൂഗിൾ",
+    "oneplus": "വൺപ്ലസ്",
+    "xiaomi": "ഷവോമി",
+    "redmi": "റെഡ്മി",
+    "nothing": "നത്തിംഗ്",
+    "snapdragon": "സ്നാപ്ഡ്രാഗൺ",
+    "mediatek": "മീഡിയടെക്",
+    "spacex": "സ്പേസ് എക്സ്",
+    "starship": "സ്റ്റാർഷിപ്പ്",
+    "starlink": "സ്റ്റാർലിങ്ക്",
+    "ultra": "അൾട്രാ",
+    "pro": "പ്രോ",
+    "max": "മാക്സ്",
+    "plus": "പ്ലസ്",
+    "air": "എയർ",
+    "mini": "മിനി",
+    "lite": "ലൈറ്റ്",
+    "elite": "എലൈറ്റ്",
+    "note": "നോട്ട്",
+    "phone": "ഫോൺ",
+}
+
+_ML_CHARS = r"\u0d00-\u0d7f"
+
+_BRAND_NUM_RE = re.compile(
+    rf"(?<![A-Za-z{_ML_CHARS}])("
+    + "|".join(re.escape(k) for k in sorted(_BRAND_NUM_MAP, key=len, reverse=True))
+    + r")\s+(\d{1,3}(?:\.\d)?)(a|e|i|r|s|t|x|A|E|I|R|S|T|X)?(?![\dA-Za-z])",
+    re.IGNORECASE,
+)
+
+_CHIP_PREFIX_RE = re.compile(
+    rf"(?<![A-Za-z{_ML_CHARS}])("
+    + "|".join(re.escape(k) for k in sorted(_CHIP_PREFIX_MAP, key=len, reverse=True))
+    + r")\s*-?\s*(\d{1,4})(\+)?(?![\dA-Za-z])",
+    re.IGNORECASE,
+)
+
+_TECH_WORD_RE = re.compile(
+    r"(?<![A-Za-z])("
+    + "|".join(re.escape(k) for k in sorted(_TECH_WORD_MAP, key=len, reverse=True))
+    + r")(?![A-Za-z])",
+    re.IGNORECASE,
+)
+
+
+def _english_compact(number: str) -> str:
+    """Compact English-phonetic Malayalam reading for tech model numbers & specs.
+
+    Examples: 24 -> ട്വന്റിഫോർ, 16 -> സിക്സ്റ്റീൻ, 200 -> ടു ഹൺഡ്രഡ്, 5000 -> ഫൈവ് തൗസൻഡ്,
+    2400 -> ട്വന്റിഫോർ ഹൺഡ്രഡ്, 6.8 -> സിക്സ് പോയിന്റ് എയ്റ്റ്.
+    """
+    raw = number.replace(",", "")
+    whole_s, _, part = raw.partition(".")
+    if not whole_s.isdigit():
+        return number
+    value = int(whole_s)
+    if value >= 100_000:
+        return number
+    if part:
+        return f"{_english_compact(whole_s)} പോയിന്റ് " + " ".join(ONES[int(d)] for d in part if d.isdigit())
+    if value < 20:
+        return ONES[value]
+    if value < 100:
+        return TENS[value // 10] + (ONES[value % 10] if value % 10 else "")
+    if value < 1000:
+        head, rest = ONES[value // 100], value % 100
+        if rest == 0:
+            return f"{head} ഹൺഡ്രഡ്"
+        if rest < 10:
+            return f"{head} ഹൺഡ്രഡ് {ONES[rest]}"
+        return f"{head} {_english_compact(str(rest))}"
+    if value % 1000 == 0:
+        return f"{_english_compact(str(value // 1000))} തൗസൻഡ്"
+    if value % 100 == 0 and value < 10_000:
+        return f"{_english_compact(str(value // 100))} ഹൺഡ്രഡ്"
+    if value < 10_000:
+        hi, lo = value // 100, value % 100
+        return f"{_english_compact(str(hi))} {_english_compact(str(lo))}"
+    return english(raw)
+
+
+def normalize_tech_pronunciation(text: str) -> str:
+    """Convert tech model numbers and specs to natural English-phonetic Malayalam right before TTS.
+
+    Ensures ml-IN-Chirp3-HD-Puck reads 'S24' as 'എസ് ട്വന്റിഫോർ' (never 'എസ് ഇരുപത്തിനാല്'),
+    'iPhone 16' as 'ഐഫോൺ സിക്സ്റ്റീൻ', '5G' as 'ഫൈവ് ജി', '200 MP' as 'ടു ഹൺഡ്രഡ് എംപി',
+    '4K' as 'ഫോർ കെ', and '8 Gen 3' as 'എയ്റ്റ് ജെൻ ത്രീ', while leaving prices, years, and
+    on-screen card/subtitle text completely untouched. Idempotent.
+    """
+    if not text:
+        return text
+    out = text
+
+    # 1. Chipset / Generation / Connectivity multi-part patterns
+    def _gen_sub(m: re.Match) -> str:
+        n1, mid, n2 = m.group(1), (m.group(2) or ""), m.group(3)
+        extra = " പ്ലസ്" if mid == "+" else (f" {_LETTER_TO_ML[mid.upper()]}" if mid else "")
+        return f"{_english_compact(n1)}{extra} ജെൻ {_english_compact(n2)}"
+
+    out = re.sub(
+        rf"(?<![\d.,])(\d{{1,2}})\s*([sS]|\+)?\s*(?:Gen|ജെൻ)\s*(\d{{1,2}})(?![\dA-Za-z])",
+        _gen_sub, out,
+    )
+    out = re.sub(
+        r"(?<![A-Za-z])(Snapdragon|സ്നാപ്ഡ്രാഗൺ)\s+(\d{1,3})\s*(Elite|എലൈറ്റ്|എലീറ്റ്)(?![A-Za-z])",
+        lambda m: f"സ്നാപ്ഡ്രാഗൺ {_english_compact(m.group(2))} എലൈറ്റ്",
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"(?<![A-Za-z])Core\s+i(\d)(?![\dA-Za-z])",
+        lambda m: f"കോർ ഐ {_english_compact(m.group(1))}",
+        out, flags=re.IGNORECASE,
+    )
+    out = _CHIP_PREFIX_RE.sub(
+        lambda m: (
+            f"{_CHIP_PREFIX_MAP[m.group(1).lower()]} {_english_compact(m.group(2))}"
+            + (" പ്ലസ്" if m.group(3) else "")
+        ),
+        out,
+    )
+    out = re.sub(
+        r"(?<![A-Za-z\d])IP\s?-?(\d{2})(?![A-Za-z\d])",
+        lambda m: f"ഐപി {_english_compact(m.group(1))}",
+        out,
+    )
+    out = re.sub(
+        r"(?<![A-Za-z\d])PS\s?-?(\d)(?![A-Za-z\d])",
+        lambda m: f"പിഎസ് {_english_compact(m.group(1))}",
+        out,
+    )
+    out = re.sub(
+        r"(?<![A-Za-z])Wi-?Fi\s*(\d(?:\.\d)?)(?![\d])",
+        lambda m: f"വൈഫൈ {_english_compact(m.group(1))}",
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"(?<![A-Za-z])USB\s*-?\s*(\d(?:\.\d)?)(?![\d])",
+        lambda m: f"യുഎസ്ബി {_english_compact(m.group(1))}",
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"(?<![A-Za-z])Bluetooth\s*(\d(?:\.\d)?)(?![\d])",
+        lambda m: f"ബ്ലൂടൂത്ത് {_english_compact(m.group(1))}",
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"(?<![A-Za-z])GPT\s*-?\s*(\d(?:\.\d)?)(o)?(?![A-Za-z\d])",
+        lambda m: f"ജിപിടി {_english_compact(m.group(1))}" + (" ഓ" if m.group(2) else ""),
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        r"(?<![A-Za-z])One\s*UI\s*(\d(?:\.\d)?)(?![\d])",
+        lambda m: f"വൺ യുഐ {_english_compact(m.group(1))}",
+        out, flags=re.IGNORECASE,
+    )
+
+    # 2. Technical specs & units (5G, 4K, 200 MP, 120Hz, 100W, 5000mAh, 16GB, 1TB, 60fps, 3nm, 6.8-inch)
+    out = re.sub(
+        rf"(?<![\d.,])([2-6])\s?(?:G|ജി)(?![A-Za-z{_ML_CHARS}\d])",
+        lambda m: f"{_english_compact(m.group(1))} ജി",
+        out,
+    )
+    out = re.sub(
+        rf"(?<![\d.,])(\d{{1,2}}(?:\.\d)?)\s?(?:K|കെ)(?![A-Za-z{_ML_CHARS}\d])",
+        lambda m: f"{_english_compact(m.group(1))} കെ" if float(m.group(1)) <= 16 else m.group(0),
+        out,
+    )
+    out = re.sub(
+        rf"(?<![\d.,])(\d{{1,4}}(?:\.\d)?)\s?(?:MP|എം\.?\s?പി)(?![A-Za-z{_ML_CHARS}\d])",
+        lambda m: f"{_english_compact(m.group(1))} എംപി",
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        rf"(?<![\d.,])(\d{{1,4}}(?:\.\d)?)\s?(മെഗാ\s?പിക്സ{LETTER}*)",
+        lambda m: f"{_english_compact(m.group(1))} {m.group(2)}",
+        out,
+    )
+    out = re.sub(
+        rf"(?<![\d.,])(\d{{1,4}}(?:\.\d)?)\s?(?:Hz|ഹെർട്സ്?)(?![A-Za-z{_ML_CHARS}\d])",
+        lambda m: f"{_english_compact(m.group(1))} ഹെർട്സ്",
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        rf"(?<![\d.,])(\d{{1,3}}(?:\.\d)?)\s?(?:W|വാട്ട്?)(?![A-Za-z{_ML_CHARS}\d])",
+        lambda m: f"{_english_compact(m.group(1))} വാട്ട്",
+        out,
+    )
+    out = re.sub(
+        rf"(?<![\d.,])(\d[\d,]*)\s?(?:mAh|എം\.?\s?എ\.?\s?എച്ച്?)(?![A-Za-z{_ML_CHARS}\d])",
+        lambda m: f"{_english_compact(m.group(1))} എംഎഎച്ച്",
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        rf"(?<![\d.,])(\d{{1,4}}(?:\.\d)?)\s?(?:GB|ജി\.?\s?ബി)(?![A-Za-z{_ML_CHARS}\d])",
+        lambda m: f"{_english_compact(m.group(1))} ജിബി",
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        rf"(?<![\d.,])(\d{{1,3}}(?:\.\d)?)\s?(?:TB|ടി\.?\s?ബി)(?![A-Za-z{_ML_CHARS}\d])",
+        lambda m: f"{_english_compact(m.group(1))} ടിബി",
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        rf"(?<![\d.,])(\d{{1,3}})\s?(?:fps|എഫ്\.?\s?പി\.?\s?എസ്)(?![A-Za-z{_ML_CHARS}\d])",
+        lambda m: f"{_english_compact(m.group(1))} എഫ്പിഎസ്",
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        rf"(?<![\d.,])(\d{{1,2}}(?:\.\d)?)\s?nm(?![A-Za-z{_ML_CHARS}\d])",
+        lambda m: f"{_english_compact(m.group(1))} നാനോമീറ്റർ",
+        out, flags=re.IGNORECASE,
+    )
+    out = re.sub(
+        rf"(?<![\d.,])(\d+\.\d+)\s?-?\s?(?:inch(?:es)?|ഇഞ്ച്?)(?![A-Za-z{_ML_CHARS}\d])",
+        lambda m: f"{_english_compact(m.group(1))} ഇഞ്ച്",
+        out, flags=re.IGNORECASE,
+    )
+
+    # 3. Named tech products + model number (iPhone 16, Pixel 9, OnePlus 13R, Nothing Phone 3a, etc.)
+    def _brand_num_sub(m: re.Match) -> str:
+        brand = _BRAND_NUM_MAP[m.group(1).lower()]
+        num = _english_compact(m.group(2))
+        suffix = f" {_LETTER_TO_ML[m.group(3).upper()]}" if m.group(3) else ""
+        return f"{brand} {num}{suffix}"
+
+    out = _BRAND_NUM_RE.sub(_brand_num_sub, out)
+
+    # 4. Single-letter + digit model codes (English: S24, S25, S23, M4, M3, A55, X200, V3, Z6, S24 FE)
+    def _en_code_sub(m: re.Match) -> str:
+        letter = _LETTER_TO_ML[m.group(1)]
+        num = _english_compact(m.group(2))
+        tail = (m.group(3) or "").upper()
+        if tail == "FE":
+            extra = " എഫ്ഇ"
+        elif tail == "SE":
+            extra = " എസ്ഇ"
+        elif tail:
+            extra = f" {_LETTER_TO_ML[tail]}"
+        else:
+            extra = ""
+        return f"{letter} {num}{extra}"
+
+    out = re.sub(
+        r"(?<![A-Za-z\d])([A-Z])-?(\d{1,3})(FE|SE|[aAeEiIrRsStTxX])?(?![A-Za-z\d])",
+        _en_code_sub, out,
+    )
+    out = re.sub(
+        r"(?<![A-Za-z\d])([SMXZVGFTKN])\s+(\d{1,2})(?![\d.,]*\d|%)",
+        lambda m: f"{_LETTER_TO_ML[m.group(1)]} {_english_compact(m.group(2))}",
+        out,
+    )
+    # Malayalam letter + digit model codes (എസ് 24, എസ്24, എം 4, എം4, എക്സ് 200, വി 3, എ 55, എ18)
+    out = re.sub(
+        rf"(?<![{_ML_CHARS}A-Za-z])(എസ്|എം|എക്സ്|വി|സെഡ്|എഫ്|ടി|കെ|ജി|എൻ)[\s-]?(\d{{1,3}})(?![\d.,]*\d|%)",
+        lambda m: f"{m.group(1)} {_english_compact(m.group(2))}",
+        out,
+    )
+    out = re.sub(
+        rf"(?<![{_ML_CHARS}A-Za-z])എ[\s-]?(\d{{2,3}})(?![\d.,]*\d|%)",
+        lambda m: f"എ {_english_compact(m.group(1))}",
+        out,
+    )
+
+    # 5. Common English tech brand & model modifier words (Samsung Galaxy ... Ultra / Pro / Max / Air)
+    out = _TECH_WORD_RE.sub(lambda m: _TECH_WORD_MAP[m.group(1).lower()], out)
+    out = re.sub(r"(?<![A-Za-z])FE(?![A-Za-z])", "എഫ്ഇ", out)
+    out = re.sub(r"(?<![A-Za-z])SE(?![A-Za-z])", "എസ്ഇ", out)
+    return re.sub(r"[ \t]{2,}", " ", out).strip()
+
+
+def prepare_tts_text(text: str) -> str:
+    """Full pre-TTS normalization: English-phonetic tech models/specs first, then Malayalam amounts."""
+    return amounts_in_words(normalize_tech_pronunciation(text))

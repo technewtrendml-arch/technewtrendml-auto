@@ -26,7 +26,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from common import ROOT, WORK_DIR, PipelineError, run_ffmpeg, setting
 from brand_clip import brand_clip, is_brand
-from spoken import amounts_in_words
+from spoken import normalize_tech_pronunciation, prepare_tts_text
 
 VOICE = "Puck"  # the signature voice of the anchor; the same in every video
 # Both have a free tier with separate limits of about 10 requests a day.
@@ -94,6 +94,7 @@ def audio_duration(path: Path) -> float:
 # ---------------------------------------------------------------- voice
 
 def _gemini_audio(client: genai.Client, model: str, text: str) -> bytes:
+    text = normalize_tech_pronunciation(text)
     reply = client.interactions.create(
         model=model,
         input=[{"type": "user_input", "content": [{
@@ -190,6 +191,7 @@ def cloud_pieces(text: str) -> list[str]:
 
 def cloud_voice(texts: list[str], folder: Path) -> list[Path]:
     """Record every text with one Google Cloud voice: Chirp 3 HD Puck, else the next one."""
+    texts = [normalize_tech_pronunciation(t) for t in texts]
     client, problem = _cloud_client(), None
     for voice in CLOUD_VOICES:
         paths = []
@@ -250,7 +252,7 @@ def create_voice(sections: list[dict], name: str, use_cloud: bool = False) -> li
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     groups = voice_groups(sections, name)
-    texts = [amounts_in_words(" ".join(sections[i]["tts_text"] for i in group)) for group in groups]
+    texts = [prepare_tts_text(" ".join(sections[i]["tts_text"] for i in group)) for group in groups]
     use_cloud = use_cloud or setting("TTS_PROVIDER", False).lower() == "chirp"
     raw_files = record(texts, folder, gemini_first=name == "bulletin" and not use_cloud)
     trim = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence="

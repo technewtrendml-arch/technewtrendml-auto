@@ -524,9 +524,11 @@ def render_thumbnail(script: dict, clips: list[list[dict]]) -> Path:
     clip = clips[section["story"]][0]["path"]
     shot = WORK_DIR / "thumbnail_shot.png"
     if is_brand(clip):
+        topic_text = f"{story.get('subject', '')} {story.get('title', '')} {story.get('category', '')}"
+        cat = pv.detect_device_category(topic_text)
         fetched = pv.fetch_product_images(
             [story.get("subject") or story.get("title") or "modern technology gadget"],
-            WORK_DIR / "thumb_images", max_images=1,
+            WORK_DIR / "thumb_images", max_images=1, category=cat,
         )
         shot = fetched[0] if fetched else BRAND_BACKGROUND
     else:

@@ -42,7 +42,7 @@ from fetch_media import SAMPLE_RATE, _gemini_audio, cloud_voice, voice_routes
 from generate_script import (GROQ_MODEL, GROQ_URL, Name, Writer, _clean, _json_object, _numbers,
                              _section, allowed_numbers)
 from screen_text import spoken_pieces, to_screen
-from spoken import amounts_in_words
+from spoken import prepare_tts_text
 from soundtrack import BED_LEVEL, DUCKED_LEVEL, _decode, loop_music, theme_file, trim_theme
 from ticker_bar import RollingTicker
 
@@ -585,7 +585,7 @@ class Voice:
         self.folder.mkdir(parents=True, exist_ok=True)
 
     def speak(self, text: str) -> np.ndarray:
-        text = amounts_in_words(text)
+        text = prepare_tts_text(text)
         try:
             raw = cloud_voice([text], self.folder)[0]
         except PipelineError as error:

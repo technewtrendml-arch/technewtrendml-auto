@@ -123,6 +123,7 @@ class DailySegment(BaseModel):
     label: str
     tts_text: str
     product_name: str = ""
+    category: str = ""
     image_query: str = ""
     india_price: str = ""
     gulf_price: str = ""
@@ -156,9 +157,10 @@ STRICT RULES:
 5. Zero Banned Fillers: NEVER use കൂട്ടുകാരെ, നന്ദി, സന്തോഷം, or സ്വാഗതം.
 6. Zero Third-Party Channels: NEVER mention NSF, LabPadre, Everyday Astronaut, or any other YouTube creator.
 7. Target Length (STRICT — DO NOT WRITE SHORT SCRIPTS!): {w_low} to {w_high} crisp Malayalam words total ({min_chars}+ Malayalam characters across 5-6 detailed segments = {m_low}-{m_high} minutes spoken at 17 chars/sec). Each segment MUST contain 4-6 substantive Malayalam sentences with real specs, prices, comparisons, and pros/cons — NEVER output a 700-char summary!
-8. Visual Product & Comparison Cards (MANDATORY for every segment):
-   - product_name: exact product/phone/gadget name (e.g., "iPhone 16 Pro", "MacBook Air M3", "OnePlus Nord CE 5").
-   - image_query: clean 3-5 word English search query for an official high-res product photo (e.g., "Apple iPhone 16 Pro Desert Titanium", "MacBook Air M3 laptop").
+8. Visual Product & Comparison Cards (MANDATORY for every segment — STRICT DEVICE MATCHING!):
+   - product_name: exact single product/phone/gadget name discussed in THIS segment (e.g., "iPhone 16 Pro", "MacBook Air M3", "OnePlus Nord CE 5").
+   - category: exact device category of THIS segment ONLY ("phone", "laptop", "tablet", "audio", "tv", "camera", "ev", "appliance", "space", or "general"). NEVER mix phones and laptops in the same segment's image_query!
+   - image_query: clean 3-5 word English search query matching ONLY this segment's exact product & category (e.g., "Apple iPhone 16 Pro smartphone" for phone, "Apple MacBook Air M3 laptop" for laptop).
    - india_price: real INR price in digits (e.g., "₹1,19,900") when comparing prices or reviewing a product.
    - gulf_price: real Qatar/Gulf price in digits (e.g., "QAR 4,199") when doing India vs. Gulf/Qatar comparisons.
    - badge: short label (e.g., "PRICE CHECK", "PHONE BATTLE", "BUDGET PICK").
@@ -271,7 +273,8 @@ def _offline_sample_script(day_key: str, deals: list[dict]) -> dict:
             {
                 "label": "HOOK",
                 "product_name": "iPhone 16 Pro (256GB)",
-                "image_query": "Apple iPhone 16 Pro Titanium smartphone",
+                "category": "phone",
+                "image_query": "Apple iPhone 16 Pro smartphone",
                 "india_price": "₹1,19,900",
                 "gulf_price": "QAR 4,199 (~₹97,800)",
                 "badge": "INDIA VS QATAR CHECK",
@@ -282,6 +285,7 @@ def _offline_sample_script(day_key: str, deals: list[dict]) -> dict:
             {
                 "label": "DEEP DIVE",
                 "product_name": "MacBook Air M3 (13-inch)",
+                "category": "laptop",
                 "image_query": "Apple MacBook Air M3 laptop",
                 "india_price": "₹86,990",
                 "gulf_price": "QAR 3,599 (~₹83,800)",
@@ -292,8 +296,9 @@ def _offline_sample_script(day_key: str, deals: list[dict]) -> dict:
             },
             {
                 "label": "VERDICT",
-                "product_name": "India vs Qatar Final Verdict",
-                "image_query": "modern flagship smartphone laptop tech desk",
+                "product_name": "iPhone 16 Pro vs India Price",
+                "category": "phone",
+                "image_query": "Apple iPhone 16 smartphone",
                 "india_price": "₹86,990–₹1,19,900",
                 "gulf_price": "QAR 3,599–4,199",
                 "badge": "FINAL VERDICT",
@@ -334,6 +339,7 @@ def validate_daily_script(data: dict, day_key: str, *, enforce_length: bool = Fa
             "label": str(seg.get("label") or f"PART {idx + 1}")[:28] if isinstance(seg, dict) else f"PART {idx + 1}",
             "tts_text": text,
             "product_name": str(seg.get("product_name") or "")[:54] if isinstance(seg, dict) else "",
+            "category": str(seg.get("category") or "")[:20] if isinstance(seg, dict) else "",
             "image_query": str(seg.get("image_query") or "")[:80] if isinstance(seg, dict) else "",
             "india_price": str(seg.get("india_price") or "")[:28] if isinstance(seg, dict) else "",
             "gulf_price": str(seg.get("gulf_price") or "")[:30] if isinstance(seg, dict) else "",
@@ -446,30 +452,42 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
     write_json(script_file, script)
 
     stage = sb.SpecialStage(script["headline"], script["source"], fmt=fmt)
-    # Build real high-resolution product images (NEVER blank brand_clip()!)
+    # STRICT 1-to-1 per-segment visual matching: each segment fetches ONLY its own category-verified photo
+    # (NEVER pull cyclically from a global pool; missing segments render a clean branded spec card!)
     img_dir = DAILY_WORK / f"{day_key}_images"
-    seg_queries = [
-        s.get("image_query") or s.get("product_name") or q
-        for s, q in zip(script["segments"], (script.get("broll_queries") or ["flagship smartphone"]) * 4)
-    ]
-    all_queries = list(dict.fromkeys([*seg_queries, *(script.get("broll_queries") or []), script["title"]]))
-    product_images = pv.fetch_product_images(all_queries, img_dir, max_images=max(3, len(script["segments"])))
-    if not product_images and dry_run:
-        # Offline sandbox dry-run fallback: use a crisp studio hardware render (never blank brand_clip)
+    seen_urls: set[str] = set()
+    segment_visuals: list[tuple[Path | None, str]] = []
+    for idx, seg in enumerate(script["segments"]):
+        img_path, cat = pv.fetch_image_for_segment(
+            seg.get("product_name", ""),
+            seg.get("image_query", ""),
+            seg.get("tts_text", ""),
+            img_dir,
+            idx,
+            explicit_category=seg.get("category", ""),
+            seen_urls=seen_urls,
+        )
+        segment_visuals.append((img_path, cat))
+
+    matched_images = [p for p, _ in segment_visuals if p is not None]
+    if not matched_images and dry_run:
+        # Offline sandbox dry-run fallback: crisp hardware render (never blank brand_clip)
         demo_img = pv.make_demo_product_image(
             img_dir / f"demo_{day_key}.jpg",
             script["segments"][0].get("product_name") or script["headline"],
         )
-        product_images = [demo_img]
-    # Hard Quality Gate: abort if real high-res product images are missing or blank
-    qg.assert_real_product_visuals(product_images)
+        segment_visuals[0] = (demo_img, segment_visuals[0][1])
+        matched_images = [demo_img]
+    # Hard Quality Gate: abort if zero real high-res product images were matched for the episode
+    qg.assert_real_product_visuals(matched_images)
 
-    # Render high-CTR 1280x720 YouTube thumbnail (2-4 bold Malayalam words, red badge, clear bottom-right timestamp!)
+    # Render high-CTR 1280x720 YouTube thumbnail using the lead segment's matched photo (or first matched)
     thumb_file = DAILY_WORK / f"daily_{day_key}_thumbnail.jpg"
     first_seg = script["segments"][0]
+    thumb_src = segment_visuals[0][0] or matched_images[0]
     accent_pill = " vs ".join(x for x in (first_seg.get("india_price", ""), first_seg.get("gulf_price", "").split("(")[0].strip()) if x)
     pv.render_ctr_thumbnail(
-        product_images[0],
+        thumb_src,
         script["thumbnail_text"],
         script["thumbnail_badge"],
         thumb_file,
@@ -481,7 +499,7 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
         import numpy as np
         from PIL import Image
         slide_img = pv.build_showcase_slide(
-            product_images[0], script["segments"][0], stage.size,
+            segment_visuals[0][0], script["segments"][0], stage.size,
             top_h=stage.top_h, bottom_h=stage.bottom_h, fmt=fmt, painter=stage.painter,
         )
         slide_rgb = np.array(slide_img, np.uint8)
@@ -489,11 +507,16 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
         deal_png = DAILY_WORK / f"daily_{day_key}_{fmt}_deal.png"
         Image.fromarray(stage.draw(slide_rgb, 2, frame_number=0, force_ticker_mode="sponsor")).save(sponsor_png)
         Image.fromarray(stage.draw(slide_rgb, 2, frame_number=30, force_ticker_mode="deal")).save(deal_png)
+        seg_summary = ", ".join(
+            f"seg{i}[{cat}]={p.name if p else 'SPEC_CARD'}"
+            for i, (p, cat) in enumerate(segment_visuals)
+        )
         print(
             f"DRY-RUN OK [{day_key.upper()} • {spec['name']}]: '{script['title']}' "
             f"(thumb='{script['thumbnail_text']}' [{script['thumbnail_badge']}], "
             f"{len(script['segments'])} segments, fmt={fmt}, ticker={stage.ticker.speed_px}px/s, "
-            f"product_images={len(product_images)}, signoff_ok={script['segments'][-1]['tts_text'].endswith(qg.MANDATORY_SIGNOFF)})"
+            f"matched={len(matched_images)}/{len(segment_visuals)} [{seg_summary}], "
+            f"signoff_ok={script['segments'][-1]['tts_text'].endswith(qg.MANDATORY_SIGNOFF)})"
         )
         print(f"  Thumbnail: {thumb_file}")
         print(f"  Preview: {sponsor_png}")
@@ -506,13 +529,13 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
     from fetch_media import SAMPLE_RATE, cloud_voice
     from lip_sync import mouth_openness
     from soundtrack import DUCKED_LEVEL, _decode, loop_music, theme_file, trim_theme
-    from spoken import amounts_in_words
+    from spoken import prepare_tts_text
 
     OUTPUT_DIR.mkdir(exist_ok=True)
     out_file = OUTPUT_DIR / f"daily_special_{day_key}_{fmt}.mp4"
     tts_dir = DAILY_WORK / f"{day_key}_tts"
     tts_dir.mkdir(parents=True, exist_ok=True)
-    texts = [amounts_in_words(seg["tts_text"]) for seg in script["segments"]]
+    texts = [prepare_tts_text(seg["tts_text"]) for seg in script["segments"]]
     raw_wavs = qg.retry_with_backoff(
         lambda _: cloud_voice(texts, tts_dir),
         attempts=3, label=f"tts_{day_key}", notify_on_fail=False,
@@ -535,10 +558,10 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
     total_frames = max(sb.FPS * 8, int(np.ceil(len(full_voice) / SAMPLE_RATE * sb.FPS)))
     levels = (mouth_openness(full_voice, SAMPLE_RATE, sb.FPS, total_frames) * (sb.LEVELS - 1)).round().astype(int)
 
-    # Pre-render crisp real-product + price-comparison showcase slides for each segment (ZERO brand_clip fallback!)
+    # Pre-render strictly segment-matched slides (exact matched photo OR clean branded spec card — ZERO wrong device!)
     slides: list[np.ndarray] = []
     for idx, seg in enumerate(script["segments"]):
-        prod_path = product_images[idx % len(product_images)]
+        prod_path = segment_visuals[idx][0]
         slide = pv.build_showcase_slide(
             prod_path, seg, stage.size,
             top_h=stage.top_h, bottom_h=stage.bottom_h, fmt=fmt, painter=stage.painter,

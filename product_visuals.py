@@ -39,6 +39,98 @@ BLOCKED_IMAGE_DOMAINS = (
 )
 HTTP_TIMEOUT = 10
 
+# Strict device-category classification & negative-keyword guardrails (never show a laptop for a phone segment!)
+CATEGORY_PATTERNS: tuple[tuple[str, re.Pattern], ...] = (
+    ("phone", re.compile(
+        r"\b(?:iphone|galaxy\s*s\d+|galaxy\s*z|galaxy\s*a\d+|pixel\s*\d|oneplus|xiaomi|redmi|"
+        r"nothing\s+phone|iqoo|vivo|oppo|realme|poco|motorola|smartphone|smartphones|mobile\s*phone|"
+        r"cellphone|handset|phone)\b|(?:ഐഫോൺ|സ്മാർട്ട്ഫോൺ|മൊബൈൽ|ഫോൺ)", re.I)),
+    ("laptop", re.compile(
+        r"\b(?:macbook|laptop|laptops|notebook|notebooks|thinkpad|zenbook|ideapad|vivobook|"
+        r"chromebook|ultrabook|dell\s*xps|surface\s*laptop)\b|(?:ലാപ്ടോപ്പ്|മാക്ബുക്ക്)", re.I)),
+    ("tablet", re.compile(r"\b(?:ipad|galaxy\s*tab|tablet|tablets)\b|(?:ഐപാഡ്|ടാബ്ലറ്റ്)", re.I)),
+    ("audio", re.compile(
+        r"\b(?:airpods|earbuds|earphones|headphones|wh-?1000|wf-?1000|tws|neckband|soundbar|speaker)\b|"
+        r"(?:ഇയർബഡ്സ്|ഹെഡ്ഫോൺ)", re.I)),
+    ("tv", re.compile(r"\b(?:smart\s*tv|oled\s*tv|qled|television|\btv\b)\b|(?:സ്മാർട്ട്\s*ടിവി|ടിവി)", re.I)),
+    ("camera", re.compile(
+        r"\b(?:mirrorless|dslr|zv-?e\d+|canon\s*eos|nikon|fujifilm|gopro|action\s*cam|drone|dji|camera|lens)\b|"
+        r"(?:ക്യാമറ|ഡ്രോൺ)", re.I)),
+    ("ev", re.compile(
+        r"\b(?:electric\s*(?:car|vehicle|suv|scooter)|tesla|byd|tata\s*ev|mahindra\s*ev|"
+        r"tyre\s*inflator|tire\s*inflator|dashcam|\bev\b)\b|(?:ഇവി|ഇലക്ട്രിക്\s*കാർ|ടയർ\s*ഇൻഫ്ലേറ്റർ)", re.I)),
+    ("appliance", re.compile(
+        r"\b(?:air\s*conditioner|split\s*ac|inverter\s*ac|washing\s*machine|refrigerator|fridge|microwave)\b|"
+        r"(?:എസി|വാഷിംഗ്\s*മെഷീൻ|ഫ്രിഡ്ജ്)", re.I)),
+    ("space", re.compile(
+        r"\b(?:spacex|falcon\s*9|starship|rocket|vega-?c|ariane|nasa|isro|satellite|liftoff)\b|"
+        r"(?:റോക്കറ്റ്|വിക്ഷേപണം|സാറ്റലൈറ്റ്|സ്റ്റാർഷിപ്പ്)", re.I)),
+)
+
+CATEGORY_NEGATIVE_RE: dict[str, re.Pattern] = {
+    "phone": re.compile(
+        r"\b(?:laptop|laptops|macbook|notebook|notebooks|chromebook|ultrabook|thinkpad|zenbook|"
+        r"desktop|imac|monitor|monitors|workstation|keyboard|mousepad|tablet|ipad|television|smart\s*tv|"
+        r"automobile|car\b|suv\b)\b", re.I),
+    "laptop": re.compile(
+        r"\b(?:smartphone|smartphones|iphone|cellphone|mobile\s*phone|handset|android\s*phone|"
+        r"galaxy\s*s\d+|pixel\s*\d+|oneplus|tablet|ipad|smartwatch|earbuds|headphones|"
+        r"television|smart\s*tv|car\b|automobile)\b", re.I),
+    "tablet": re.compile(
+        r"\b(?:laptop|macbook|notebook|desktop|monitor|smartphone|iphone|cellphone|car\b|television)\b", re.I),
+    "audio": re.compile(
+        r"\b(?:laptop|macbook|notebook|desktop|monitor|television|smart\s*tv|car\b|refrigerator)\b", re.I),
+    "tv": re.compile(
+        r"\b(?:laptop|macbook|notebook|smartphone|iphone|cellphone|earbuds|car\b)\b", re.I),
+    "camera": re.compile(
+        r"\b(?:laptop|macbook|notebook|desktop|monitor|television|car\b)\b", re.I),
+    "ev": re.compile(
+        r"\b(?:laptop|macbook|notebook|smartphone|iphone|desktop|monitor|keyboard|earbuds)\b", re.I),
+    "appliance": re.compile(
+        r"\b(?:laptop|macbook|smartphone|iphone|car\b|rocket)\b", re.I),
+    "space": re.compile(
+        r"\b(?:laptop|macbook|smartphone|iphone|baby|congrats|balloon|greeting|wedding|car\b)\b", re.I),
+}
+
+CATEGORY_POSITIVE_HINTS: dict[str, str] = {
+    "phone": "smartphone",
+    "laptop": "laptop",
+    "tablet": "tablet",
+    "audio": "headphones earbuds",
+    "tv": "smart tv",
+    "camera": "camera",
+    "ev": "electric vehicle",
+    "appliance": "home appliance",
+    "space": "rocket launch",
+}
+
+
+def detect_device_category(text: str, explicit: str = "") -> str:
+    """Detect exact device category (phone/laptop/tablet/audio/tv/camera/ev/appliance/space/general)."""
+    norm_exp = (explicit or "").strip().lower()
+    if norm_exp in ("phone", "smartphone", "mobile"):
+        return "phone"
+    if norm_exp in ("laptop", "notebook"):
+        return "laptop"
+    if norm_exp in CATEGORY_NEGATIVE_RE:
+        return norm_exp
+    blob = str(text or "")
+    for cat, pat in CATEGORY_PATTERNS:
+        if pat.search(blob):
+            return cat
+    return "general"
+
+
+def candidate_matches_category(url: str, meta_text: str, category: str) -> bool:
+    """Reject any candidate image whose URL, title, alt-text, or tags match a conflicting device category."""
+    combined = f"{url or ''} {meta_text or ''}".replace("_", " ").replace("-", " ")
+    if any(bad in combined.lower() for bad in BLOCKED_IMAGE_DOMAINS):
+        return False
+    neg = CATEGORY_NEGATIVE_RE.get(category)
+    if neg and neg.search(combined):
+        return False
+    return True
+
 
 def _sanitize_overlay_text(text: str) -> str:
     """Strip unsupported emojis and normalize math symbols so NotoSans/Malayalam never emit tofu □."""
@@ -164,7 +256,7 @@ def _download_valid_image(url: str, dest: Path, min_w: int = 500, min_h: int = 3
         return None
 
 
-def _search_pixabay(query: str) -> list[str]:
+def _search_pixabay(query: str) -> list[tuple[str, str]]:
     key = setting("PIXABAY_API_KEY", False)
     if not key:
         return []
@@ -172,17 +264,20 @@ def _search_pixabay(query: str) -> list[str]:
         resp = requests.get(
             "https://pixabay.com/api/",
             params={"key": key, "q": query[:90], "image_type": "photo",
-                    "orientation": "horizontal", "safesearch": "true", "per_page": 6},
+                    "orientation": "horizontal", "safesearch": "true", "per_page": 8},
             timeout=HTTP_TIMEOUT,
         )
         if not resp.ok:
             return []
-        return [h.get("largeImageURL", "") for h in resp.json().get("hits", []) if h.get("largeImageURL")]
+        return [
+            (h.get("largeImageURL", ""), str(h.get("tags") or ""))
+            for h in resp.json().get("hits", []) if h.get("largeImageURL")
+        ]
     except Exception:
         return []
 
 
-def _search_pexels(query: str) -> list[str]:
+def _search_pexels(query: str) -> list[tuple[str, str]]:
     key = setting("PEXELS_API_KEY", False)
     if not key:
         return []
@@ -190,27 +285,29 @@ def _search_pexels(query: str) -> list[str]:
         resp = requests.get(
             "https://api.pexels.com/v1/search",
             headers={"Authorization": key},
-            params={"query": query[:90], "orientation": "landscape", "per_page": 6},
+            params={"query": query[:90], "orientation": "landscape", "per_page": 8},
             timeout=HTTP_TIMEOUT,
         )
         if not resp.ok:
             return []
-        return [
-            (p.get("src") or {}).get("large2x") or (p.get("src") or {}).get("large", "")
-            for p in resp.json().get("photos", [])
-        ]
+        out = []
+        for p in resp.json().get("photos", []):
+            url = (p.get("src") or {}).get("large2x") or (p.get("src") or {}).get("large", "")
+            if url:
+                out.append((url, f"{p.get('alt') or ''} {p.get('url') or ''}"))
+        return out
     except Exception:
         return []
 
 
-def _search_wikimedia(query: str) -> list[str]:
+def _search_wikimedia(query: str) -> list[tuple[str, str]]:
     try:
         resp = requests.get(
             "https://commons.wikimedia.org/w/api.php",
             headers={"User-Agent": "TechNewTrendML-Newsroom/2.0 (technewtrendml@gmail.com)"},
             params={
                 "action": "query", "generator": "search", "gsrnamespace": 6,
-                "gsrsearch": f"{query[:80]} filetype:bitmap", "gsrlimit": 6,
+                "gsrsearch": f"{query[:80]} filetype:bitmap", "gsrlimit": 8,
                 "prop": "imageinfo", "iiprop": "url|size|mime", "iiurlwidth": 1280, "format": "json",
             },
             timeout=HTTP_TIMEOUT,
@@ -218,7 +315,7 @@ def _search_wikimedia(query: str) -> list[str]:
         if not resp.ok:
             return []
         pages = (resp.json().get("query") or {}).get("pages") or {}
-        urls = []
+        out = []
         for page in pages.values():
             info = (page.get("imageinfo") or [{}])[0]
             mime = str(info.get("mime") or "")
@@ -226,27 +323,97 @@ def _search_wikimedia(query: str) -> list[str]:
                 continue
             url = info.get("thumburl") or info.get("url") or ""
             if url:
-                urls.append(url)
-        return urls
+                out.append((url, str(page.get("title") or "")))
+        return out
     except Exception:
         return []
 
 
-def _search_bing_images(query: str) -> list[str]:
+def _search_bing_images(query: str) -> list[tuple[str, str]]:
     try:
         url = f"https://www.bing.com/images/search?q={quote(query[:90] + ' official product photo')}&qft=+filterui:imagesize-large&form=IRFLTR"
         resp = requests.get(url, headers=HEADERS, timeout=HTTP_TIMEOUT)
         if not resp.ok:
             return []
-        # Extract murl JSON entries embedded in Bing image tiles
-        raw_urls = re.findall(r'"murl"\s*:\s*"(https?://[^"]+)"', resp.text.replace("&quot;", '"'))
-        return raw_urls[:10]
+        text = resp.text.replace("&quot;", '"')
+        # Pair murl + title ("t") from each Bing image tile JSON so negative category filters inspect alt/title too
+        pairs = re.findall(r'"t"\s*:\s*"([^"]*)"[^\}]{0,400}"murl"\s*:\s*"(https?://[^"]+)"', text)
+        if pairs:
+            return [(u, t) for t, u in pairs[:12]]
+        raw_urls = re.findall(r'"murl"\s*:\s*"(https?://[^"]+)"', text)
+        return [(u, "") for u in raw_urls[:10]]
     except Exception:
         return []
 
 
-def fetch_product_images(queries: list[str], out_dir: Path, max_images: int = 4) -> list[Path]:
-    """Fetch real high-resolution product images via Pixabay -> Pexels -> Wikimedia -> Bing waterfall."""
+def _fetch_single_query(query: str, dest: Path, category: str, seen_urls: set[str]) -> Path | None:
+    """Fetch ONE verified image strictly matching `category` (rejecting conflicting device keywords)."""
+    hint = CATEGORY_POSITIVE_HINTS.get(category, "")
+    search_q = query if (not hint or hint.split()[0] in query.lower()) else f"{query} {hint}"
+    candidates = (
+        _search_wikimedia(search_q)
+        + _search_pexels(search_q)
+        + _search_pixabay(search_q)
+        + _search_bing_images(search_q)
+    )
+    for url, meta in candidates:
+        if url in seen_urls:
+            continue
+        if not candidate_matches_category(url, meta, category):
+            continue
+        seen_urls.add(url)
+        saved = _download_valid_image(url, dest)
+        if saved:
+            return saved
+    return None
+
+
+def fetch_image_for_segment(
+    product_name: str,
+    image_query: str,
+    tts_text: str,
+    out_dir: Path,
+    seg_idx: int,
+    *,
+    explicit_category: str = "",
+    seen_urls: set[str] | None = None,
+) -> tuple[Path | None, str]:
+    """Strictly bind ONE category-verified photo to ONE spoken segment (returns (None, cat) if no exact match)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # Prioritize product_name + image_query for category detection before broader tts_text
+    primary_text = f"{product_name or ''} {image_query or ''}".strip()
+    category = detect_device_category(primary_text, explicit=explicit_category)
+    if category == "general":
+        category = detect_device_category(tts_text, explicit=explicit_category)
+
+    used_urls = seen_urls if seen_urls is not None else set()
+    # Try exact product query first, then product_name alone (never borrow another segment's product!)
+    attempts = [q.strip() for q in (image_query, product_name) if str(q or "").strip()]
+    # Strip conflicting device words from the query itself (e.g. if a phone segment accidentally says "desk laptop")
+    neg = CATEGORY_NEGATIVE_RE.get(category)
+    clean_attempts: list[str] = []
+    for q in attempts:
+        cleaned_q = neg.sub(" ", q) if neg else q
+        cleaned_q = " ".join(cleaned_q.split()).strip()
+        if cleaned_q and cleaned_q not in clean_attempts:
+            clean_attempts.append(cleaned_q)
+
+    for q in clean_attempts:
+        digest = hashlib.sha1(f"{category}:{q.lower()}".encode("utf-8")).hexdigest()[:10]
+        cached = out_dir / f"seg_{seg_idx}_{category}_{digest}.jpg"
+        if cached.is_file() and cached.stat().st_size > 12_000:
+            return cached, category
+        saved = _fetch_single_query(q, cached, category, used_urls)
+        if saved:
+            print(f"  Segment {seg_idx} [{category}] photo matched for '{q[:45]}': {saved.name}")
+            return saved, category
+    print(f"  Segment {seg_idx} [{category}] no exact verified photo — using clean branded spec card (zero mismatch)")
+    return None, category
+
+
+def fetch_product_images(queries: list[str], out_dir: Path, max_images: int = 4,
+                         category: str = "") -> list[Path]:
+    """Fetch real high-resolution product images with strict category negative-keyword filtering."""
     out_dir.mkdir(parents=True, exist_ok=True)
     found: list[Path] = []
     seen_urls: set[str] = set()
@@ -259,28 +426,16 @@ def fetch_product_images(queries: list[str], out_dir: Path, max_images: int = 4)
     for q_idx, query in enumerate(clean_queries):
         if len(found) >= max_images:
             break
-        digest = hashlib.sha1(query.lower().encode("utf-8")).hexdigest()[:10]
-        cached = out_dir / f"prod_{q_idx}_{digest}.jpg"
+        cat = detect_device_category(query, explicit=category)
+        digest = hashlib.sha1(f"{cat}:{query.lower()}".encode("utf-8")).hexdigest()[:10]
+        cached = out_dir / f"prod_{q_idx}_{cat}_{digest}.jpg"
         if cached.is_file() and cached.stat().st_size > 12_000:
             found.append(cached)
             continue
-
-        # Prefer verified Wikimedia Commons + Pexels/Pixabay photos first; Bing as last fallback
-        candidate_urls = (
-            _search_wikimedia(query)
-            + _search_pexels(query)
-            + _search_pixabay(query)
-            + _search_bing_images(query)
-        )
-        for url in candidate_urls:
-            if url in seen_urls:
-                continue
-            seen_urls.add(url)
-            saved = _download_valid_image(url, cached)
-            if saved:
-                print(f"  Product photo fetched for '{query[:45]}': {saved.name}")
-                found.append(saved)
-                break
+        saved = _fetch_single_query(query, cached, cat, seen_urls)
+        if saved:
+            print(f"  Product photo [{cat}] fetched for '{query[:45]}': {saved.name}")
+            found.append(saved)
     return found
 
 
@@ -320,7 +475,7 @@ def make_demo_product_image(out_path: Path, product_name: str = "iPhone 16 Pro &
 
 
 def build_showcase_slide(
-    product_img_path: Path,
+    product_img_path: Path | None,
     card: dict,
     size: tuple[int, int],
     *,
@@ -329,7 +484,10 @@ def build_showcase_slide(
     fmt: str = "wide",
     painter: TextPainter | None = None,
 ) -> Image.Image:
-    """Build a broadcast-grade product showcase + India vs. Gulf/Qatar price/spec card strictly inside safe margins."""
+    """Build a broadcast-grade product showcase + India vs. Gulf/Qatar price/spec card strictly inside safe margins.
+    If `product_img_path` is None (no exact category-verified photo found), renders a clean branded spec card
+    instead of ever displaying a mismatched device photo!
+    """
     tp = painter or TextPainter()
     w, h = size
     # Clean deep-navy studio canvas (NO 'TECH NEW TREND ML' backdrop text that clips behind ticker!)
@@ -341,8 +499,10 @@ def build_showcase_slide(
     canvas = Image.fromarray(bg, "RGB")
     draw = ImageDraw.Draw(canvas)
 
-    with Image.open(product_img_path) as raw_im:
-        prod_rgb = raw_im.convert("RGB")
+    prod_rgb: Image.Image | None = None
+    if product_img_path and Path(product_img_path).is_file():
+        with Image.open(product_img_path) as raw_im:
+            prod_rgb = raw_im.convert("RGB")
 
     product_title = _sanitize_overlay_text(card.get("product_name") or card.get("label") or "FEATURED TECH")
     badge = _sanitize_overlay_text(card.get("badge") or "VERIFIED REVIEW")
@@ -355,36 +515,35 @@ def build_showcase_slide(
     safe_bot = h - bottom_h - 18
 
     if fmt == "wide":
-        # Safe area: left column x=48..372 reserved for lip-synced corner avatar + show badge;
-        # Center-left x=396..1230: High-res Real Product Photo Card;
-        # Right x=1254..1872: Crisp Price Comparison & Spec Highlights Card.
-        p_box = (396, safe_top, 1230, safe_bot)
-        c_box = (1254, safe_top, w - 48, safe_bot)
+        # If an exact category-verified photo exists: split-screen Product Photo + Spec Card.
+        # Otherwise: clean full-width Branded Spec & Comparison Card (NEVER a mismatched device photo!).
+        if prod_rgb is not None:
+            p_box = (396, safe_top, 1230, safe_bot)
+            c_box = (1254, safe_top, w - 48, safe_bot)
 
-        # 1. Real Product Image Card (object-cover cleanly inside rounded border)
-        pw, ph = p_box[2] - p_box[0], p_box[3] - p_box[1]
-        fitted = ImageOps.fit(prod_rgb, (pw, ph), Image.Resampling.LANCZOS)
-        # Subtle dark top & bottom gradient on photo for crisp caption readability
-        f_arr = np.array(fitted, np.float32)
-        top_grad = np.linspace(0.55, 1.0, 96, dtype=np.float32)[:, None, None]
-        bot_grad = np.linspace(1.0, 0.35, 110, dtype=np.float32)[:, None, None]
-        f_arr[:96] *= top_grad
-        f_arr[-110:] *= bot_grad
-        fitted = Image.fromarray(f_arr.clip(0, 255).astype(np.uint8))
+            pw, ph = p_box[2] - p_box[0], p_box[3] - p_box[1]
+            fitted = ImageOps.fit(prod_rgb, (pw, ph), Image.Resampling.LANCZOS)
+            f_arr = np.array(fitted, np.float32)
+            top_grad = np.linspace(0.55, 1.0, 96, dtype=np.float32)[:, None, None]
+            bot_grad = np.linspace(1.0, 0.35, 110, dtype=np.float32)[:, None, None]
+            f_arr[:96] *= top_grad
+            f_arr[-110:] *= bot_grad
+            fitted = Image.fromarray(f_arr.clip(0, 255).astype(np.uint8))
 
-        mask = Image.new("L", (pw, ph), 0)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, pw - 1, ph - 1), radius=24, fill=255)
-        canvas.paste(fitted, (p_box[0], p_box[1]), mask)
-        draw.rounded_rectangle(p_box, radius=24, outline=(56, 189, 248), width=3)
+            mask = Image.new("L", (pw, ph), 0)
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, pw - 1, ph - 1), radius=24, fill=255)
+            canvas.paste(fitted, (p_box[0], p_box[1]), mask)
+            draw.rounded_rectangle(p_box, radius=24, outline=(56, 189, 248), width=3)
 
-        # Product badge pill at top-left of photo + product name at bottom of photo
-        badge_w = min(pw - 48, int(tp.width(badge, 22)) + 44)
-        draw.rounded_rectangle((p_box[0] + 20, p_box[1] + 20, p_box[0] + 20 + badge_w, p_box[1] + 62),
-                               radius=20, fill=(14, 116, 144))
-        draw_shaped_text(canvas, tp, badge, p_box[0] + 42, p_box[1] + 49, 22, (255, 255, 255),
-                         max_width=badge_w - 32, label="photo badge")
-        draw_shaped_text(canvas, tp, product_title, p_box[0] + 24, p_box[3] - 28, 30, (248, 250, 252),
-                         max_width=pw - 48, label="product title")
+            badge_w = min(pw - 48, int(tp.width(badge, 22)) + 44)
+            draw.rounded_rectangle((p_box[0] + 20, p_box[1] + 20, p_box[0] + 20 + badge_w, p_box[1] + 62),
+                                   radius=20, fill=(14, 116, 144))
+            draw_shaped_text(canvas, tp, badge, p_box[0] + 42, p_box[1] + 49, 22, (255, 255, 255),
+                             max_width=badge_w - 32, label="photo badge")
+            draw_shaped_text(canvas, tp, product_title, p_box[0] + 24, p_box[3] - 28, 30, (248, 250, 252),
+                             max_width=pw - 48, label="product title")
+        else:
+            c_box = (396, safe_top, w - 48, safe_bot)
 
         # 2. Right-Hand Spec & India vs. Qatar Price Comparison Card
         draw.rounded_rectangle(c_box, radius=24, fill=(11, 22, 46), outline=(56, 189, 248), width=3)
@@ -443,16 +602,18 @@ def build_showcase_slide(
                              max_width=cw - 28, align="center", label="verdict")
     else:
         # 9:16 Vertical Short Layout (strictly inside safe margins above y=1670 ticker!)
-        p_box = (40, safe_top, w - 40, safe_top + 610)
-        pw, ph = p_box[2] - p_box[0], p_box[3] - p_box[1]
-        fitted = ImageOps.fit(prod_rgb, (pw, ph), Image.Resampling.LANCZOS)
-        mask = Image.new("L", (pw, ph), 0)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, pw - 1, ph - 1), radius=26, fill=255)
-        canvas.paste(fitted, (p_box[0], p_box[1]), mask)
-        draw.rounded_rectangle(p_box, radius=26, outline=(56, 189, 248), width=4)
-
-        # Middle Price & Highlights Card (y = safe_top + 632 .. safe_bot - 395, clear of corner avatar)
-        c_box = (40, p_box[3] + 22, w - 40, safe_bot - 392)
+        if prod_rgb is not None:
+            p_box = (40, safe_top, w - 40, safe_top + 610)
+            pw, ph = p_box[2] - p_box[0], p_box[3] - p_box[1]
+            fitted = ImageOps.fit(prod_rgb, (pw, ph), Image.Resampling.LANCZOS)
+            mask = Image.new("L", (pw, ph), 0)
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, pw - 1, ph - 1), radius=26, fill=255)
+            canvas.paste(fitted, (p_box[0], p_box[1]), mask)
+            draw.rounded_rectangle(p_box, radius=26, outline=(56, 189, 248), width=4)
+            c_box = (40, p_box[3] + 22, w - 40, safe_bot - 392)
+        else:
+            # Clean full-height branded spec card fallback (never a mismatched device photo!)
+            c_box = (40, safe_top, w - 40, safe_bot - 392)
         draw.rounded_rectangle(c_box, radius=24, fill=(11, 22, 46), outline=(56, 189, 248), width=3)
         cx, cw = c_box[0] + 28, (c_box[2] - c_box[0]) - 56
         cy = c_box[1] + 24
