@@ -2144,6 +2144,42 @@ class Pronunciation(unittest.TestCase):
         # Caller on-screen string remains untouched
         self.assertEqual(card_title, "Samsung Galaxy S24 Ultra")
 
+    def test_studio_product_visuals_rules(self):
+        import product_visuals as pv
+        import render_reel as rr
+        from PIL import Image
+
+        # 1. All required watermarked sources are strictly blocked
+        for dom in ("shutterstock", "getty", "istock", "alamy", "depositphotos", "dreamstime", "vecteezy"):
+            self.assertFalse(
+                pv.candidate_matches_category(f"https://cdn.{dom}.com/galaxy-s24-ultra.jpg", "smartphone", "phone"),
+                f"Failed to block watermark domain: {dom}",
+            )
+
+        # 2. Low-res (< 600px) image is rejected by _download_valid_image
+        tiny = io.BytesIO()
+        Image.new("RGB", (500, 500), (40, 120, 200)).save(tiny, "JPEG")
+        fake_resp = SimpleNamespace(ok=True, content=tiny.getvalue() + b"\x00" * 16_000)
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(pv.requests, "get", return_value=fake_resp):
+            self.assertIsNone(pv._download_valid_image("https://images.samsung.com/s24.jpg", Path(folder, "s24.jpg")))
+
+        # 3. Studio card preserves aspect ratio (contain) with padding on dark gradient backdrop
+        tall_phone = Image.new("RGBA", (600, 1200), (0, 0, 0, 0))
+        from PIL import ImageDraw
+        ImageDraw.Draw(tall_phone).rounded_rectangle((60, 40, 540, 1160), radius=48, fill=(28, 36, 54, 255), outline=(220, 230, 240, 255), width=8)
+        card = pv.compose_studio_product_card(tall_phone, (834, 700), pad_ratio=0.11)
+        self.assertEqual(card.size, (834, 700))
+        self.assertEqual(card.mode, "RGBA")
+        # Outer border pixels have dark studio backdrop (proving breathing-room padding kept around device)
+        px = card.getpixel((20, 350))
+        self.assertLess(px[0], 60)
+        self.assertLess(px[2], 120)
+        # render_reel helper returns RGB studio card
+        rr_card = rr.studio_frame_product(tall_phone, (640, 480))
+        self.assertEqual(rr_card.size, (640, 480))
+        self.assertEqual(rr_card.mode, "RGB")
+
 
 if __name__ == "__main__":
     unittest.main()

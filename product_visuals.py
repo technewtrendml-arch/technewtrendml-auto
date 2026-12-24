@@ -32,11 +32,27 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 BLOCKED_IMAGE_DOMAINS = (
-    "shutterstock", "gettyimages", "alamy", "istockphoto", "dreamstime", "123rf",
-    "depositphotos", "vecteezy", "ytimg.com", "youtube.com", "nasaspaceflight",
-    "labpadre", "everydayastronaut", "stock.adobe", "watermark", "clipart",
-    "greetingsisland", "freepik", "pngtree", "canva.com", "pinterest",
+    "shutterstock", "getty", "gettyimages", "alamy", "istock", "istockphoto",
+    "dreamstime", "123rf", "depositphotos", "vecteezy", "ytimg.com", "youtube.com",
+    "nasaspaceflight", "labpadre", "everydayastronaut", "stock.adobe", "watermark",
+    "clipart", "greetingsisland", "freepik", "pngtree", "canva.com", "pinterest",
 )
+# Official manufacturer & trusted studio press-render domains prioritized first
+OFFICIAL_RENDER_DOMAINS = (
+    "images.samsung.com", "samsung.com", "store.storeimages.cdn-apple.com", "apple.com",
+    "fdn2.gsmarena.com", "gsmarena.com", "store.google.com", "lh3.googleusercontent.com",
+    "oneplus.com", "oasis.opstatics.com", "i02.appmifile.com", "mi.com", "xiaomi.com",
+    "nothing.tech", "motorola.com", "sony.com", "dell.com", "asus.com", "lenovo.com",
+    "hp.com", "spacex.com", "nasa.gov", "upload.wikimedia.org",
+)
+NON_PRODUCT_ART_RE = re.compile(
+    r"\b(?:castle|fantasy|abstract|cartoon|illustration|drawing|sketch|clipart|vector|"
+    r"wallpaper|collage|infographic|meme|mockup\s*template|hand\s*drawn|watercolor|"
+    r"forest|autumn|woods|trees|mountain|ocean|beach|sunset|sunrise|flower|garden|"
+    r"railway|railroad|surreal|conceptual|nature|landscape|wildlife|animal|meadow|waterfall)\b", re.I,
+)
+MIN_PRODUCT_W = 600
+MIN_PRODUCT_H = 600
 HTTP_TIMEOUT = 10
 
 # Strict device-category classification & negative-keyword guardrails (never show a laptop for a phone segment!)
@@ -122,9 +138,12 @@ def detect_device_category(text: str, explicit: str = "") -> str:
 
 
 def candidate_matches_category(url: str, meta_text: str, category: str) -> bool:
-    """Reject any candidate image whose URL, title, alt-text, or tags match a conflicting device category."""
+    """Reject any candidate image with watermarks, non-product art, or a conflicting device category."""
     combined = f"{url or ''} {meta_text or ''}".replace("_", " ").replace("-", " ")
-    if any(bad in combined.lower() for bad in BLOCKED_IMAGE_DOMAINS):
+    low = combined.lower()
+    if any(bad in low for bad in BLOCKED_IMAGE_DOMAINS):
+        return False
+    if category != "general" and NON_PRODUCT_ART_RE.search(combined):
         return False
     neg = CATEGORY_NEGATIVE_RE.get(category)
     if neg and neg.search(combined):
@@ -234,23 +253,157 @@ def draw_wrapped_text(
     return y
 
 
-def _download_valid_image(url: str, dest: Path, min_w: int = 500, min_h: int = 320) -> Path | None:
+def _is_sharp_enough(rgb: Image.Image, min_edge_std: float = 5.5) -> bool:
+    """Reject blurry/out-of-focus or heavily upscaled low-detail images via Laplacian edge energy."""
+    gray = np.asarray(rgb.convert("L").resize((320, 320), Image.Resampling.BILINEAR), dtype=np.float32)
+    lap = (
+        gray[:-2, 1:-1] + gray[2:, 1:-1] + gray[1:-1, :-2] + gray[1:-1, 2:]
+        - 4.0 * gray[1:-1, 1:-1]
+    )
+    return float(lap.std()) >= min_edge_std
+
+
+def _has_meaningful_alpha(im: Image.Image) -> bool:
+    """True when an RGBA/LA/P image carries genuine transparent background pixels (>= 2%)."""
+    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+        alpha = np.asarray(im.convert("RGBA"))[..., 3]
+        trans_ratio = float((alpha < 235).mean())
+        opaque_ratio = float((alpha > 20).mean())
+        return trans_ratio >= 0.02 and opaque_ratio >= 0.12
+    return False
+
+
+def _extract_white_studio_cutout(im: Image.Image) -> Image.Image:
+    """For official press renders on a pure-white studio backdrop, gently lift border-connected
+    pure white (#F5F5F5+) to transparent RGBA with 1px smooth feathering so the hardware floats
+    cleanly over our dark-gradient studio card. Leaves non-white lifestyle photos untouched.
+    """
+    rgba = im.convert("RGBA")
+    if _has_meaningful_alpha(rgba):
+        return rgba
+    arr = np.asarray(rgba, dtype=np.uint8)
+    h, w = arr.shape[:2]
+    corners = [arr[2, 2, :3], arr[2, w - 3, :3], arr[h - 3, 2, :3], arr[h - 3, w - 3, :3]]
+    if not all(int(c.min()) >= 242 and (int(c.max()) - int(c.min())) <= 10 for c in corners):
+        return rgba
+
+    # Fast border-connected flood fill over near-white low-chroma pixels
+    rgb = arr[..., :3]
+    is_white = (rgb.min(axis=2) >= 238) & ((rgb.max(axis=2) - rgb.min(axis=2)) <= 14)
+    visited = np.zeros((h, w), dtype=bool)
+    stack: list[tuple[int, int]] = []
+    for x in range(w):
+        if is_white[0, x]:
+            visited[0, x] = True
+            stack.append((0, x))
+        if is_white[h - 1, x] and not visited[h - 1, x]:
+            visited[h - 1, x] = True
+            stack.append((h - 1, x))
+    for y in range(h):
+        if is_white[y, 0] and not visited[y, 0]:
+            visited[y, 0] = True
+            stack.append((y, 0))
+        if is_white[y, w - 1] and not visited[y, w - 1]:
+            visited[y, w - 1] = True
+            stack.append((y, w - 1))
+
+    # Downsample mask to max 600px side for fast flood fill, then upscale alpha mask smoothly
+    scale = min(1.0, 480.0 / max(w, h))
+    if scale < 1.0:
+        sw, sh = max(32, int(w * scale)), max(32, int(h * scale))
+        small_rgb = np.asarray(rgba.convert("RGB").resize((sw, sh), Image.Resampling.BILINEAR), dtype=np.uint8)
+        small_white = (small_rgb.min(axis=2) >= 238) & ((small_rgb.max(axis=2) - small_rgb.min(axis=2)) <= 14)
+        vis = np.zeros((sh, sw), dtype=bool)
+        q: list[tuple[int, int]] = []
+        for x in range(sw):
+            for y in (0, sh - 1):
+                if small_white[y, x] and not vis[y, x]:
+                    vis[y, x] = True
+                    q.append((y, x))
+        for y in range(sh):
+            for x in (0, sw - 1):
+                if small_white[y, x] and not vis[y, x]:
+                    vis[y, x] = True
+                    q.append((y, x))
+        while q:
+            cy, cx = q.pop()
+            for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                if 0 <= ny < sh and 0 <= nx < sw and not vis[ny, nx] and small_white[ny, nx]:
+                    vis[ny, nx] = True
+                    q.append((ny, nx))
+        fg_ratio = 1.0 - float(vis.mean())
+        if not (0.12 <= fg_ratio <= 0.90):
+            return rgba
+        mask_small = Image.fromarray((~vis).astype(np.uint8) * 255)
+        alpha_img = mask_small.resize((w, h), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(1.2))
+        out = rgba.copy()
+        out.putalpha(alpha_img)
+        return out
+
+    while stack:
+        cy, cx = stack.pop()
+        for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+            if 0 <= ny < h and 0 <= nx < w and not visited[ny, nx] and is_white[ny, nx]:
+                visited[ny, nx] = True
+                stack.append((ny, nx))
+    fg_ratio = 1.0 - float(visited.mean())
+    if not (0.12 <= fg_ratio <= 0.90):
+        return rgba
+    alpha_img = Image.fromarray((~visited).astype(np.uint8) * 255).filter(ImageFilter.GaussianBlur(1.0))
+    out = rgba.copy()
+    out.putalpha(alpha_img)
+    return out
+
+
+def _download_valid_image(
+    url: str,
+    dest: Path,
+    min_w: int = MIN_PRODUCT_W,
+    min_h: int = MIN_PRODUCT_H,
+) -> Path | None:
+    """Download and validate a studio-grade product image (>= 600x600, sharp, watermark-free).
+    Preserves PNG alpha transparency whenever the source image is a transparent render.
+    """
     if not url or any(bad in url.lower() for bad in BLOCKED_IMAGE_DOMAINS):
         return None
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=HTTP_TIMEOUT)
-        if not resp.ok or len(resp.content) < 12_000:
+        req_headers = (
+            {"User-Agent": "TechNewTrendML-Newsroom/2.0 (technewtrendml@gmail.com)"}
+            if "wikimedia.org" in url.lower() else HEADERS
+        )
+        resp = requests.get(url, headers=req_headers, timeout=HTTP_TIMEOUT)
+        if not resp.ok or len(resp.content) < 15_000:
             return None
-        with Image.open(io.BytesIO(resp.content)) as im:
-            rgb = im.convert("RGBA").convert("RGB") if im.mode in ("P", "LA", "RGBA") else im.convert("RGB")
-            w, h = rgb.size
+        with Image.open(io.BytesIO(resp.content)) as raw:
+            im = ImageOps.exif_transpose(raw)
+            w, h = im.size
             if w < min_w or h < min_h:
                 return None
-            # Reject flat/solid-color error placeholders
+            # Reject extreme banner strips
+            ratio = w / max(1, h)
+            if not (0.35 <= ratio <= 2.85):
+                return None
+            has_alpha = _has_meaningful_alpha(im)
+            if has_alpha:
+                rgba = im.convert("RGBA")
+                # Composite onto dark studio check canvas to evaluate sharpness & non-blankness
+                chk = Image.new("RGBA", rgba.size, (12, 22, 42, 255))
+                chk_rgb = Image.alpha_composite(chk, rgba).convert("RGB")
+                if float(np.array(chk_rgb.resize((64, 64)), np.uint8).std()) < 10.0:
+                    return None
+                if not _is_sharp_enough(chk_rgb, min_edge_std=4.5):
+                    return None
+                png_dest = dest.with_suffix(".png")
+                png_dest.parent.mkdir(parents=True, exist_ok=True)
+                rgba.save(png_dest, "PNG", optimize=True)
+                return png_dest
+            rgb = im.convert("RGB")
             if float(np.array(rgb.resize((64, 64)), np.uint8).std()) < 10.0:
                 return None
+            if not _is_sharp_enough(rgb):
+                return None
             dest.parent.mkdir(parents=True, exist_ok=True)
-            rgb.save(dest, "JPEG", quality=92)
+            rgb.save(dest, "JPEG", quality=93)
             return dest
     except Exception:
         return None
@@ -329,34 +482,74 @@ def _search_wikimedia(query: str) -> list[tuple[str, str]]:
         return []
 
 
-def _search_bing_images(query: str) -> list[tuple[str, str]]:
+def _search_bing_images(query: str, suffix: str = "official render") -> list[tuple[str, str]]:
     try:
-        url = f"https://www.bing.com/images/search?q={quote(query[:90] + ' official product photo')}&qft=+filterui:imagesize-large&form=IRFLTR"
+        q = f"{query[:70]} {suffix}".strip()
+        url = (
+            f"https://www.bing.com/images/search?q={quote(q)}"
+            "&qft=+filterui:imagesize-large&form=IRFLTR"
+        )
         resp = requests.get(url, headers=HEADERS, timeout=HTTP_TIMEOUT)
         if not resp.ok:
             return []
         text = resp.text.replace("&quot;", '"')
         # Pair murl + title ("t") from each Bing image tile JSON so negative category filters inspect alt/title too
-        pairs = re.findall(r'"t"\s*:\s*"([^"]*)"[^\}]{0,400}"murl"\s*:\s*"(https?://[^"]+)"', text)
+        pairs = re.findall(r'"murl"\s*:\s*"(https?://[^"]+)"[^\}]{0,400}"t"\s*:\s*"([^"]*)"', text)
+        if not pairs:
+            pairs = [(u, t) for t, u in re.findall(r'"t"\s*:\s*"([^"]*)"[^\}]{0,400}"murl"\s*:\s*"(https?://[^"]+)"', text)]
         if pairs:
-            return [(u, t) for t, u in pairs[:12]]
+            return pairs[:14]
         raw_urls = re.findall(r'"murl"\s*:\s*"(https?://[^"]+)"', text)
-        return [(u, "") for u in raw_urls[:10]]
+        return [(u, "") for u in raw_urls[:12]]
     except Exception:
         return []
 
 
+def _score_candidate(url: str, meta: str, query: str) -> int:
+    """Rank official high-res product renders & transparent PNGs above generic lifestyle stock photos."""
+    low_u = (url or "").lower()
+    low_m = f"{low_u} {(meta or '').lower()}"
+    score = 0
+    if any(dom in low_u for dom in OFFICIAL_RENDER_DOMAINS):
+        score += 60
+    if low_u.split("?", 1)[0].endswith(".png"):
+        score += 30
+    if re.search(r"\b(?:official|render|studio|transparent|press|product|front|back|titanium|color)\b", low_m):
+        score += 20
+    q_tokens = [t for t in re.findall(r"[a-z0-9]{2,}", (query or "").lower())
+                if t not in ("smartphone", "laptop", "product", "official", "render", "studio", "photo")]
+    if q_tokens:
+        hits = sum(1 for tok in q_tokens if tok in low_m)
+        score += hits * 14
+    return score
+
+
 def _fetch_single_query(query: str, dest: Path, category: str, seen_urls: set[str]) -> Path | None:
-    """Fetch ONE verified image strictly matching `category` (rejecting conflicting device keywords)."""
+    """Fetch ONE studio-grade image strictly matching `category` (official renders prioritized first)."""
     hint = CATEGORY_POSITIVE_HINTS.get(category, "")
-    search_q = query if (not hint or hint.split()[0] in query.lower()) else f"{query} {hint}"
-    candidates = (
-        _search_wikimedia(search_q)
-        + _search_pexels(search_q)
-        + _search_pixabay(search_q)
-        + _search_bing_images(search_q)
+    clean_base = query.strip()
+    search_q = clean_base if (not hint or hint.split()[0] in clean_base.lower()) else f"{clean_base} {hint}"
+
+    # Priority 1: Official product renders / transparent PNGs + Wikimedia Commons
+    primary = (
+        _search_bing_images(clean_base, "official render png")
+        + _search_bing_images(clean_base, "official product photo")
+        + _search_wikimedia(search_q)
     )
-    for url, meta in candidates:
+    ranked_primary = sorted(primary, key=lambda item: _score_candidate(item[0], item[1], clean_base), reverse=True)
+    for url, meta in ranked_primary:
+        if url in seen_urls:
+            continue
+        if not candidate_matches_category(url, meta, category):
+            continue
+        seen_urls.add(url)
+        saved = _download_valid_image(url, dest)
+        if saved:
+            return saved
+
+    # Priority 2: Stock photography fallback (strictly >= 600x600 & category-guarded)
+    fallback = _search_pexels(search_q) + _search_pixabay(search_q)
+    for url, meta in fallback:
         if url in seen_urls:
             continue
         if not candidate_matches_category(url, meta, category):
@@ -399,13 +592,15 @@ def fetch_image_for_segment(
             clean_attempts.append(cleaned_q)
 
     for q in clean_attempts:
-        digest = hashlib.sha1(f"{category}:{q.lower()}".encode("utf-8")).hexdigest()[:10]
-        cached = out_dir / f"seg_{seg_idx}_{category}_{digest}.jpg"
-        if cached.is_file() and cached.stat().st_size > 12_000:
-            return cached, category
-        saved = _fetch_single_query(q, cached, category, used_urls)
+        digest = hashlib.sha1(f"v3:{category}:{q.lower()}".encode("utf-8")).hexdigest()[:10]
+        for ext in (".png", ".jpg"):
+            cached = out_dir / f"seg_{seg_idx}_{category}_{digest}{ext}"
+            if cached.is_file() and cached.stat().st_size > 15_000:
+                return cached, category
+        target = out_dir / f"seg_{seg_idx}_{category}_{digest}.jpg"
+        saved = _fetch_single_query(q, target, category, used_urls)
         if saved:
-            print(f"  Segment {seg_idx} [{category}] photo matched for '{q[:45]}': {saved.name}")
+            print(f"  Segment {seg_idx} [{category}] studio render matched for '{q[:45]}': {saved.name}")
             return saved, category
     print(f"  Segment {seg_idx} [{category}] no exact verified photo — using clean branded spec card (zero mismatch)")
     return None, category
@@ -413,30 +608,151 @@ def fetch_image_for_segment(
 
 def fetch_product_images(queries: list[str], out_dir: Path, max_images: int = 4,
                          category: str = "") -> list[Path]:
-    """Fetch real high-resolution product images with strict category negative-keyword filtering."""
+    """Fetch studio-grade high-resolution product images with strict category & watermark filtering."""
     out_dir.mkdir(parents=True, exist_ok=True)
     found: list[Path] = []
     seen_urls: set[str] = set()
     clean_queries = [q.strip() for q in (queries or []) if str(q).strip()] or [
         "iPhone 16 Pro smartphone product",
         "Apple MacBook Air laptop product",
-        "modern flagship smartphone closeup",
+        "Samsung Galaxy S24 Ultra smartphone product",
     ]
 
     for q_idx, query in enumerate(clean_queries):
         if len(found) >= max_images:
             break
         cat = detect_device_category(query, explicit=category)
-        digest = hashlib.sha1(f"{cat}:{query.lower()}".encode("utf-8")).hexdigest()[:10]
-        cached = out_dir / f"prod_{q_idx}_{cat}_{digest}.jpg"
-        if cached.is_file() and cached.stat().st_size > 12_000:
-            found.append(cached)
+        digest = hashlib.sha1(f"v3:{cat}:{query.lower()}".encode("utf-8")).hexdigest()[:10]
+        hit = None
+        for ext in (".png", ".jpg"):
+            cand = out_dir / f"prod_{q_idx}_{cat}_{digest}{ext}"
+            if cand.is_file() and cand.stat().st_size > 15_000:
+                hit = cand
+                break
+        if hit is not None:
+            found.append(hit)
             continue
-        saved = _fetch_single_query(query, cached, cat, seen_urls)
+        target = out_dir / f"prod_{q_idx}_{cat}_{digest}.jpg"
+        saved = _fetch_single_query(query, target, cat, seen_urls)
         if saved:
-            print(f"  Product photo [{cat}] fetched for '{query[:45]}': {saved.name}")
+            print(f"  Product studio render [{cat}] fetched for '{query[:45]}': {saved.name}")
             found.append(saved)
     return found
+
+
+def compose_studio_product_card(
+    product_img: Image.Image | Path,
+    card_size: tuple[int, int],
+    *,
+    pad_ratio: float = 0.11,
+    top_reserve: int = 0,
+    bottom_reserve: int = 0,
+    corner_radius: int = 24,
+    accent_rgb: tuple[int, int, int] = (56, 189, 248),
+    transparent_bg: bool = False,
+) -> Image.Image:
+    """Place a product image on a studio-grade dark-gradient card with NEVER-cropped `contain`
+    framing (10-12% breathing-room padding), soft ambient radial glow, and realistic drop shadow.
+    Set `transparent_bg=True` to float the device + shadow + ambient halo directly on another backdrop.
+    """
+    cw, ch = card_size
+    if isinstance(product_img, (str, Path)):
+        with Image.open(product_img) as raw:
+            src = ImageOps.exif_transpose(raw).convert("RGBA")
+    else:
+        src = product_img.convert("RGBA")
+
+    # Lift pure-white official studio press backgrounds into clean transparent cutouts
+    cutout = _extract_white_studio_cutout(src)
+    is_cutout = _has_meaningful_alpha(cutout)
+    if is_cutout:
+        # Trim empty transparent margin around the hardware before applying exact 11% breathing room
+        bbox = cutout.getchannel("A").point(lambda v: 255 if v > 16 else 0).getbbox()
+        if bbox:
+            cutout = cutout.crop(bbox)
+
+    # 1. Dark-gradient studio backdrop + centered soft ambient spotlight glow + floor sheen
+    if transparent_bg:
+        card = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    else:
+        yy, xx = np.mgrid[0:ch, 0:cw].astype(np.float32)
+        yn = yy / max(1.0, float(ch - 1))
+        cy_focus = (top_reserve + (ch - top_reserve - bottom_reserve) * 0.48)
+        rad_glow = np.exp(-(((xx - cw * 0.50) / (cw * 0.38)) ** 2 + ((yy - cy_focus) / (ch * 0.36)) ** 2))
+        floor_glow = np.exp(-(((xx - cw * 0.50) / (cw * 0.42)) ** 2 + ((yy - (ch - bottom_reserve - ch * 0.10)) / (ch * 0.08)) ** 2))
+
+        bg = np.zeros((ch, cw, 3), dtype=np.float32)
+        bg[:, :, 0] = 6.0 + 10.0 * (1.0 - yn) + accent_rgb[0] * (0.20 * rad_glow + 0.09 * floor_glow)
+        bg[:, :, 1] = 11.0 + 16.0 * (1.0 - yn) + accent_rgb[1] * (0.22 * rad_glow + 0.10 * floor_glow)
+        bg[:, :, 2] = 24.0 + 28.0 * (1.0 - yn) + accent_rgb[2] * (0.28 * rad_glow + 0.12 * floor_glow)
+        card = Image.fromarray(bg.clip(0, 255).astype(np.uint8)).convert("RGBA")
+
+    # 2. Aspect-ratio-preserving `contain` framing with 10-12% breathing-room padding (ZERO cropping!)
+    pad_x = max(18, int(round(cw * pad_ratio)))
+    avail_h = max(60, ch - top_reserve - bottom_reserve)
+    pad_y = max(18, int(round(avail_h * pad_ratio)))
+    inner_w = max(40, cw - 2 * pad_x)
+    inner_h = max(40, avail_h - 2 * pad_y)
+
+    fitted = ImageOps.contain(cutout, (inner_w, inner_h), Image.Resampling.LANCZOS)
+    fw, fh = fitted.size
+    ox = (cw - fw) // 2
+    oy = top_reserve + pad_y + (inner_h - fh) // 2
+
+    # 3. Soft ambient back-glow + realistic drop shadow beneath the device
+    if is_cutout:
+        alpha_chan = fitted.getchannel("A")
+        # Soft ambient halo behind device
+        halo = Image.new("L", (cw, ch), 0)
+        halo.paste(alpha_chan, (ox, oy))
+        halo = halo.filter(ImageFilter.GaussianBlur(34)).point(lambda v: int(v * 0.38))
+        halo_layer = Image.new("RGBA", (cw, ch), (*accent_rgb, 255))
+        halo_layer.putalpha(halo)
+        card = Image.alpha_composite(card, halo_layer)
+
+        # Grounded drop shadow
+        shadow = Image.new("L", (cw, ch), 0)
+        shadow.paste(alpha_chan, (ox, oy + max(10, int(fh * 0.035))))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(22)).point(lambda v: int(v * 0.72))
+        shadow_layer = Image.new("RGBA", (cw, ch), (2, 5, 14, 255))
+        shadow_layer.putalpha(shadow)
+        card = Image.alpha_composite(card, shadow_layer)
+
+        card.alpha_composite(fitted, (ox, oy))
+    else:
+        # Opaque studio photograph: float inside a crisp rounded frame with drop shadow & subtle rim
+        r = min(20, max(10, min(fw, fh) // 22))
+        photo_mask = Image.new("L", (fw, fh), 0)
+        ImageDraw.Draw(photo_mask).rounded_rectangle((0, 0, fw - 1, fh - 1), radius=r, fill=255)
+
+        halo = Image.new("L", (cw, ch), 0)
+        halo.paste(photo_mask, (ox, oy))
+        halo = halo.filter(ImageFilter.GaussianBlur(30)).point(lambda v: int(v * 0.30))
+        halo_layer = Image.new("RGBA", (cw, ch), (*accent_rgb, 255))
+        halo_layer.putalpha(halo)
+        card = Image.alpha_composite(card, halo_layer)
+
+        shadow = Image.new("L", (cw, ch), 0)
+        shadow.paste(photo_mask, (ox, oy + 14))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(20)).point(lambda v: int(v * 0.75))
+        shadow_layer = Image.new("RGBA", (cw, ch), (2, 5, 14, 255))
+        shadow_layer.putalpha(shadow)
+        card = Image.alpha_composite(card, shadow_layer)
+
+        framed = fitted.copy()
+        framed.putalpha(photo_mask)
+        card.alpha_composite(framed, (ox, oy))
+        # Subtle specular hairline border around floating studio photo
+        rim = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        ImageDraw.Draw(rim).rounded_rectangle((ox, oy, ox + fw - 1, oy + fh - 1), radius=r,
+                                              outline=(226, 232, 240, 72), width=2)
+        card = Image.alpha_composite(card, rim)
+
+    if corner_radius > 0 and not transparent_bg:
+        card_mask = Image.new("L", (cw, ch), 0)
+        ImageDraw.Draw(card_mask).rounded_rectangle((0, 0, cw - 1, ch - 1), radius=corner_radius, fill=255)
+        card.putalpha(card_mask)
+    return card
 
 
 def make_demo_product_image(out_path: Path, product_name: str = "iPhone 16 Pro & MacBook Air M3") -> Path:
@@ -496,13 +812,13 @@ def build_showcase_slide(
     bg[:, :, 0] = (8 + 10 * (1.0 - yy)).astype(np.uint8)
     bg[:, :, 1] = (16 + 22 * (1.0 - yy)).astype(np.uint8)
     bg[:, :, 2] = (34 + 38 * (1.0 - yy)).astype(np.uint8)
-    canvas = Image.fromarray(bg, "RGB")
+    canvas = Image.fromarray(bg)
     draw = ImageDraw.Draw(canvas)
 
-    prod_rgb: Image.Image | None = None
+    prod_src: Image.Image | None = None
     if product_img_path and Path(product_img_path).is_file():
         with Image.open(product_img_path) as raw_im:
-            prod_rgb = raw_im.convert("RGB")
+            prod_src = ImageOps.exif_transpose(raw_im).convert("RGBA")
 
     product_title = _sanitize_overlay_text(card.get("product_name") or card.get("label") or "FEATURED TECH")
     badge = _sanitize_overlay_text(card.get("badge") or "VERIFIED REVIEW")
@@ -515,24 +831,21 @@ def build_showcase_slide(
     safe_bot = h - bottom_h - 18
 
     if fmt == "wide":
-        # If an exact category-verified photo exists: split-screen Product Photo + Spec Card.
+        # If an exact category-verified photo exists: split-screen Studio Product Card + Spec Card.
         # Otherwise: clean full-width Branded Spec & Comparison Card (NEVER a mismatched device photo!).
-        if prod_rgb is not None:
+        if prod_src is not None:
             p_box = (396, safe_top, 1230, safe_bot)
             c_box = (1254, safe_top, w - 48, safe_bot)
 
             pw, ph = p_box[2] - p_box[0], p_box[3] - p_box[1]
-            fitted = ImageOps.fit(prod_rgb, (pw, ph), Image.Resampling.LANCZOS)
-            f_arr = np.array(fitted, np.float32)
-            top_grad = np.linspace(0.55, 1.0, 96, dtype=np.float32)[:, None, None]
-            bot_grad = np.linspace(1.0, 0.35, 110, dtype=np.float32)[:, None, None]
-            f_arr[:96] *= top_grad
-            f_arr[-110:] *= bot_grad
-            fitted = Image.fromarray(f_arr.clip(0, 255).astype(np.uint8))
-
-            mask = Image.new("L", (pw, ph), 0)
-            ImageDraw.Draw(mask).rounded_rectangle((0, 0, pw - 1, ph - 1), radius=24, fill=255)
-            canvas.paste(fitted, (p_box[0], p_box[1]), mask)
+            studio_card = compose_studio_product_card(
+                prod_src, (pw, ph),
+                pad_ratio=0.11, top_reserve=74, bottom_reserve=64, corner_radius=24,
+            )
+            canvas_rgba = canvas.convert("RGBA")
+            canvas_rgba.alpha_composite(studio_card, (p_box[0], p_box[1]))
+            canvas = canvas_rgba.convert("RGB")
+            draw = ImageDraw.Draw(canvas)
             draw.rounded_rectangle(p_box, radius=24, outline=(56, 189, 248), width=3)
 
             badge_w = min(pw - 48, int(tp.width(badge, 22)) + 44)
@@ -540,8 +853,8 @@ def build_showcase_slide(
                                    radius=20, fill=(14, 116, 144))
             draw_shaped_text(canvas, tp, badge, p_box[0] + 42, p_box[1] + 49, 22, (255, 255, 255),
                              max_width=badge_w - 32, label="photo badge")
-            draw_shaped_text(canvas, tp, product_title, p_box[0] + 24, p_box[3] - 28, 30, (248, 250, 252),
-                             max_width=pw - 48, label="product title")
+            draw_shaped_text(canvas, tp, product_title, p_box[0] + pw / 2, p_box[3] - 24, 30, (248, 250, 252),
+                             max_width=pw - 48, align="center", label="product title")
         else:
             c_box = (396, safe_top, w - 48, safe_bot)
 
@@ -602,13 +915,17 @@ def build_showcase_slide(
                              max_width=cw - 28, align="center", label="verdict")
     else:
         # 9:16 Vertical Short Layout (strictly inside safe margins above y=1670 ticker!)
-        if prod_rgb is not None:
+        if prod_src is not None:
             p_box = (40, safe_top, w - 40, safe_top + 610)
             pw, ph = p_box[2] - p_box[0], p_box[3] - p_box[1]
-            fitted = ImageOps.fit(prod_rgb, (pw, ph), Image.Resampling.LANCZOS)
-            mask = Image.new("L", (pw, ph), 0)
-            ImageDraw.Draw(mask).rounded_rectangle((0, 0, pw - 1, ph - 1), radius=26, fill=255)
-            canvas.paste(fitted, (p_box[0], p_box[1]), mask)
+            studio_card = compose_studio_product_card(
+                prod_src, (pw, ph),
+                pad_ratio=0.11, corner_radius=26,
+            )
+            canvas_rgba = canvas.convert("RGBA")
+            canvas_rgba.alpha_composite(studio_card, (p_box[0], p_box[1]))
+            canvas = canvas_rgba.convert("RGB")
+            draw = ImageDraw.Draw(canvas)
             draw.rounded_rectangle(p_box, radius=26, outline=(56, 189, 248), width=4)
             c_box = (40, p_box[3] + 22, w - 40, safe_bot - 392)
         else:
@@ -754,15 +1071,16 @@ def render_ctr_thumbnail(
     arr[:, :, 2] = 24 + 48 * glow_l + 128 * glow_r
     canvas = Image.fromarray(arr.clip(0, 255).astype(np.uint8))
 
-    # 2. Large real product photo seamlessly blended into right/center (leaving bottom-right timestamp area clean dark!)
-    with Image.open(product_img_path) as raw_im:
-        prod = ImageOps.fit(raw_im.convert("RGB"), (820, 620), Image.Resampling.LANCZOS)
-    # Feather left edge into dark backdrop and subtly darken bottom-right timestamp corner (x>1010, y>585)
-    alpha = np.full((620, 820), 255.0, np.float32)
-    alpha[:, :210] = np.linspace(0.0, 255.0, 210)[None, :]
-    alpha[-125:, -290:] *= np.linspace(1.0, 0.25, 125)[:, None]
-    alpha_mask = Image.fromarray(alpha.clip(0, 255).astype(np.uint8))
-    canvas.paste(prod, (w - 820, 40), alpha_mask)
+    # 2. Large studio-framed real product visual floating seamlessly on the right half (NEVER cropped;
+    #    ambient halo + drop shadow; zero box seam; bottom-right timestamp corner kept clean dark!)
+    prod_zone = (640, 580)
+    studio_prod = compose_studio_product_card(
+        src_path, prod_zone,
+        pad_ratio=0.10, corner_radius=0, accent_rgb=(56, 189, 248), transparent_bg=True,
+    )
+    canvas = canvas.convert("RGBA")
+    canvas.alpha_composite(studio_prod, (w - prod_zone[0] - 26, 36))
+    canvas = canvas.convert("RGB")
 
     # Extra subtle left-side dark scrim so bold yellow/white text has maximum contrast on mobile feeds
     scrim_arr = np.zeros((h, w, 4), np.uint8)

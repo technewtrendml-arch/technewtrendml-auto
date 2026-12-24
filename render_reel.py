@@ -195,22 +195,77 @@ def clip_plan(spans: list[tuple[float, float, list]], cut: float, frames: int) -
     return plan
 
 
+def studio_frame_product(img_or_path: Image.Image | Path, size: tuple[int, int],
+                         pad_ratio: float = 0.11) -> Image.Image:
+    """Frame any product photo inside a dark-gradient studio card with aspect-preserving `contain`
+    padding (10-12% breathing room), subtle ambient glow, and drop shadow — never cropping the device.
+    """
+    import product_visuals as pv
+    return pv.compose_studio_product_card(
+        img_or_path, size, pad_ratio=pad_ratio, corner_radius=0,
+    ).convert("RGB")
+
+
+def _clip_dimensions(path: Path) -> tuple[int, int]:
+    """Read (width, height) of a video or image file for aspect-ratio-safe framing."""
+    if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+        with Image.open(path) as im:
+            return im.size
+    reader = imageio_ffmpeg.read_frames(str(path))
+    try:
+        meta = next(reader)
+        sz = meta.get("size") or (0, 0)
+        return int(sz[0]), int(sz[1])
+    finally:
+        reader.close()
+
+
 def _screen_video(plan: list[tuple], size: tuple[int, int], cut: float, name: str) -> Path:
-    """Cut and join the clips that play on the studio screen."""
+    """Cut and join the clips that play on the studio screen (never cropping product photos)."""
     folder = WORK_DIR / f"cuts_{name}"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
-    lengths = {clip: _clip_seconds(clip) for clip, *_ in plan}
+    img_exts = {".png", ".jpg", ".jpeg", ".webp"}
+    lengths = {clip: (999.0 if clip.suffix.lower() in img_exts else _clip_seconds(clip))
+               for clip, *_ in plan}
+    dims = {clip: _clip_dimensions(clip) for clip, *_ in plan}
     names = []
+    target_ar = size[0] / max(1, size[1])
     for index, (clip, use, count) in enumerate(plan):
+        path = folder / f"cut_{index:03}.mp4"
+        if clip.suffix.lower() in img_exts:
+            # Product still image: render onto dark-gradient studio card with 11% contain padding + drop shadow
+            card_png = folder / f"studio_{index:03}.png"
+            studio_frame_product(clip, size, pad_ratio=0.11).save(card_png)
+            run_ffmpeg(
+                "-loop", "1", "-i", card_png, "-an",
+                "-vf", f"setsar=1,fps={FPS},format=yuv420p",
+                "-frames:v", count, "-c:v", "libx264", "-preset", "veryfast", "-crf", 16, path)
+            names.append(path.name)
+            continue
+
         # A clip used again shows another moment, when it is long enough.
         spare = max(0.0, lengths[clip] - count / FPS - 0.2)
         start = (use * cut) % spare if spare > 0.5 else 0.0
-        path = folder / f"cut_{index:03}.mp4"
+        cw, ch = dims[clip]
+        clip_ar = (cw / ch) if (cw > 0 and ch > 0) else target_ar
+        # If source aspect ratio differs strongly from screen box (e.g. vertical/square device clip),
+        # use aspect-preserving `contain` inside a dark-navy studio frame with 10% padding (never crop device!)
+        if not is_brand(clip) and (clip_ar / target_ar > 1.35 or target_ar / clip_ar > 1.35):
+            pad_w, pad_h = int(size[0] * 0.80), int(size[1] * 0.80)
+            vf = (
+                f"scale={pad_w}:{pad_h}:force_original_aspect_ratio=decrease,"
+                f"pad={size[0]}:{size[1]}:(ow-iw)/2:(oh-ih)/2:color=#081022,"
+                f"setsar=1,fps={FPS},format=yuv420p"
+            )
+        else:
+            vf = (
+                f"scale={size[0]}:{size[1]}:force_original_aspect_ratio=increase,"
+                f"crop={size[0]}:{size[1]},setsar=1,fps={FPS},format=yuv420p"
+            )
         run_ffmpeg(
             "-stream_loop", -1, "-ss", f"{start:.3f}", "-i", clip, "-an",
-            "-vf", f"scale={size[0]}:{size[1]}:force_original_aspect_ratio=increase,"
-                   f"crop={size[0]}:{size[1]},setsar=1,fps={FPS},format=yuv420p",
+            "-vf", vf,
             "-frames:v", count, "-c:v", "libx264", "-preset", "veryfast", "-crf", 16, path)
         names.append(path.name)
     listing = folder / "list.txt"
