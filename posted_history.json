@@ -799,5 +799,50 @@
     "platform": "youtube_short",
     "media_id": "-tAM3AgW2fE",
     "posted_at": "2026-12-24T16:27:58+00:00"
+  },
+  {
+    "url": "9to5google.com/2026/12/24/google-antigravity-holiday-quota-reset",
+    "title": "Google Antigravity resets Gemini quota as holiday surprise",
+    "normalized_title": "antigravity gemini google holiday quota resets surprise",
+    "source": "9to5Google",
+    "platform": "youtube",
+    "media_id": "Ra8mUANn-K0",
+    "posted_at": "2026-12-25T01:25:12+00:00"
+  },
+  {
+    "url": "carscoops.com/2350398/hyundai-nexo-hydrogen-fuel-cell-vehicle-guinness-record",
+    "title": "Hyundai's Hydrogen Nexo Drives 912 Miles To Beat Toyota's Record",
+    "normalized_title": "912 beat drives hydrogen hyundai miles nexo record s toyota",
+    "source": "Carscoops",
+    "platform": "youtube",
+    "media_id": "Ra8mUANn-K0",
+    "posted_at": "2026-12-25T01:25:12+00:00"
+  },
+  {
+    "url": "techcrunch.com/2026/12/24/in-defense-of-openais-anti-capitalist-poet-ai-agents",
+    "title": "In defense of OpenAI’s anti-capitalist poet AI agents",
+    "normalized_title": "agents ai anti capitalist defense openai poet s",
+    "source": "TechCrunch",
+    "platform": "youtube",
+    "media_id": "Ra8mUANn-K0",
+    "posted_at": "2026-12-25T01:25:12+00:00"
+  },
+  {
+    "url": "bleepingcomputer.com/news/security/singapore-healthcare-data-breach-impacts-11-million-people",
+    "title": "Singapore healthcare data breach impacts 1.1 million people",
+    "normalized_title": "1 breach data healthcare impacts million people singapore",
+    "source": "BleepingComputer",
+    "platform": "youtube",
+    "media_id": "Ra8mUANn-K0",
+    "posted_at": "2026-12-25T01:25:12+00:00"
+  },
+  {
+    "url": "sciencealert.com/intermittent-fasting-reversed-diabetes-in-mice-in-just-5-weeks",
+    "title": "Intermittent Fasting Reversed Diabetes in Mice in Just 5 Weeks",
+    "normalized_title": "5 diabetes fasting intermittent just mice reversed weeks",
+    "source": "ScienceAlert",
+    "platform": "youtube",
+    "media_id": "Ra8mUANn-K0",
+    "posted_at": "2026-12-25T01:25:12+00:00"
   }
 ]
