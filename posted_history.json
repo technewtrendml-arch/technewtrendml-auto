@@ -871,5 +871,50 @@
     "platform": "youtube_short",
     "media_id": "lhUozESOiko",
     "posted_at": "2026-12-25T05:29:00+00:00"
+  },
+  {
+    "url": "gsmarena.com/oppos_reno17_f_is_a_familiar_phone_with_a_fresh_coat_of_paint-news-76055.php",
+    "title": "Oppo's Reno17 F is a familiar phone with a fresh coat of paint",
+    "normalized_title": "coat f familiar fresh oppo paint phone reno17 s",
+    "source": "GSMArena",
+    "platform": "youtube",
+    "media_id": "wrklO9UErco",
+    "posted_at": "2026-12-25T12:11:53+00:00"
+  },
+  {
+    "url": "carnewschina.com/2026/12/25/chery-qq5-ev-revealed-in-official-images-with-lidar-following-qq3s-20000-unit-month",
+    "title": "Chery QQ5 EV revealed in official images with LiDAR, following QQ3’s 20,000-unit month",
+    "normalized_title": "000 20 chery ev following images lidar month official qq3 qq5 revealed s unit",
+    "source": "CarNewsChina",
+    "platform": "youtube",
+    "media_id": "wrklO9UErco",
+    "posted_at": "2026-12-25T12:11:53+00:00"
+  },
+  {
+    "url": "engadget.com/2356544/x-free-users-long-form-articles",
+    "title": "X's free users can now post long-form articles",
+    "normalized_title": "articles can form free long post s users x",
+    "source": "Engadget",
+    "platform": "youtube",
+    "media_id": "wrklO9UErco",
+    "posted_at": "2026-12-25T12:11:53+00:00"
+  },
+  {
+    "url": "thehackernews.com/2026/12/researchers-exploit-ios-certificate.html",
+    "title": "iOS Certificate Flaw Could Let Nearby Attackers Force iPhones to Open AirDrop PDFs Without a Tap",
+    "normalized_title": "airdrop attackers certificate could flaw force ios iphones let nearby open pdfs tap without",
+    "source": "The Hacker News",
+    "platform": "youtube",
+    "media_id": "wrklO9UErco",
+    "posted_at": "2026-12-25T12:11:53+00:00"
+  },
+  {
+    "url": "sciencealert.com/scarred-skull-bones-reveal-spinosaurus-was-more-vicious-than-we-thought",
+    "title": "Scarred Skull Bones Reveal Spinosaurus Was More Vicious Than We Thought",
+    "normalized_title": "bones more reveal scarred skull spinosaurus than thought vicious was we",
+    "source": "ScienceAlert",
+    "platform": "youtube",
+    "media_id": "wrklO9UErco",
+    "posted_at": "2026-12-25T12:11:53+00:00"
   }
 ]
