@@ -934,5 +934,50 @@
     "platform": "youtube_short",
     "media_id": "Bt2Wb6IkBuM",
     "posted_at": "2026-12-25T16:14:29+00:00"
+  },
+  {
+    "url": "gsmarena.com/deal_google_pixel_11_pro_gets_a_350_price_cut-news-76068.php",
+    "title": "Deal: Google Pixel 11 Pro gets a $350 price cut",
+    "normalized_title": "11 350 cut deal gets google pixel price pro",
+    "source": "GSMArena",
+    "platform": "youtube",
+    "media_id": "vAMb-MHyjpc",
+    "posted_at": "2026-12-26T01:19:40+00:00"
+  },
+  {
+    "url": "motor1.com/news/820060/1981-chevrolet-corvette-restoration",
+    "title": "Mom Surprises Son With Dream Corvette Cleaned After Years",
+    "normalized_title": "after cleaned corvette dream mom son surprises years",
+    "source": "Motor1",
+    "platform": "youtube",
+    "media_id": "vAMb-MHyjpc",
+    "posted_at": "2026-12-26T01:19:40+00:00"
+  },
+  {
+    "url": "techcrunch.com/2026/12/25/meet-the-new-european-unicorns-of-2026",
+    "title": "A look back at the European unicorns of 2026",
+    "normalized_title": "2026 back european look unicorns",
+    "source": "TechCrunch",
+    "platform": "youtube",
+    "media_id": "vAMb-MHyjpc",
+    "posted_at": "2026-12-26T01:19:40+00:00"
+  },
+  {
+    "url": "thehackernews.com/2026/12/interpol-led-cyber-fraud-operation.html",
+    "title": "INTERPOL-Led Cyber Fraud Operation Seizes $142 Million, Identifies 5,760 Suspects",
+    "normalized_title": "142 5 760 cyber fraud identifies interpol led million operation seizes suspects",
+    "source": "The Hacker News",
+    "platform": "youtube",
+    "media_id": "vAMb-MHyjpc",
+    "posted_at": "2026-12-26T01:19:40+00:00"
+  },
+  {
+    "url": "sciencealert.com/earths-seasons-are-strangely-out-of-sync-scientists-detect-from-space",
+    "title": "Earth's Seasons Are Strangely Out of Sync, Scientists Detect From Space",
+    "normalized_title": "detect earth out s scientists seasons space strangely sync",
+    "source": "ScienceAlert",
+    "platform": "youtube",
+    "media_id": "vAMb-MHyjpc",
+    "posted_at": "2026-12-26T01:19:40+00:00"
   }
 ]
