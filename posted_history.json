@@ -1006,5 +1006,41 @@
     "platform": "youtube_short",
     "media_id": "iP5ZoEtCjW4",
     "posted_at": "2026-12-26T05:21:52+00:00"
+  },
+  {
+    "url": "space.com/stargazing/dont-miss-the-moon-jupiter-and-mars-complete-a-stunning-celestial-lineup-on-dec-26-27",
+    "title": "Don't miss the moon, Jupiter and Mars complete a stunning celestial lineup tonight",
+    "normalized_title": "celestial complete don jupiter lineup mars miss moon stunning t tonight",
+    "source": "Space.com",
+    "platform": "youtube",
+    "media_id": "dZxE9XqSbNM",
+    "posted_at": "2026-12-26T12:05:40+00:00"
+  },
+  {
+    "url": "cnevpost.com/2026/12/26/byd-opens-3000th-highway-flash-charging-station-china",
+    "title": "BYD opens 3,000th highway flash-charging station in China, plans 3,000 more in 2027",
+    "normalized_title": "000 000th 2027 3 byd charging china flash highway more opens plans station",
+    "source": "CnEVPost",
+    "platform": "youtube",
+    "media_id": "dZxE9XqSbNM",
+    "posted_at": "2026-12-26T12:05:40+00:00"
+  },
+  {
+    "url": "androidauthority.com/how-to-use-samsung-nice-catch-3748078",
+    "title": "Your Galaxy phone has a secret detective that tracks odd background behavior. Here’s how to use it",
+    "normalized_title": "background behavior detective galaxy here odd phone s secret tracks use",
+    "source": "Android Authority",
+    "platform": "youtube",
+    "media_id": "dZxE9XqSbNM",
+    "posted_at": "2026-12-26T12:05:40+00:00"
+  },
+  {
+    "url": "thehackernews.com/2026/12/nexi-breach-exposes-card-data-from.html",
+    "title": "Nexi Breach Exposes Card Data From About 42,000 Transactions, Including Some CVVs",
+    "normalized_title": "000 42 about breach card cvvs data exposes including nexi some transactions",
+    "source": "The Hacker News",
+    "platform": "youtube",
+    "media_id": "dZxE9XqSbNM",
+    "posted_at": "2026-12-26T12:05:40+00:00"
   }
 ]
