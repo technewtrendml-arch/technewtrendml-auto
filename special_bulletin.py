@@ -58,7 +58,7 @@ def validate_special_script(data: dict) -> dict:
     if isinstance(data.get("stories"), list) and len(data["stories"]) > 1:
         raise PipelineError("Breaking Special Bulletin must cover strictly ONE major story per video")
 
-    title = pv.sanitize_hook_title(_check_title(str(data.get("title") or "")), max_core=65)
+    title = _check_title(pv.sanitize_hook_title(str(data.get("title") or ""), max_core=65))
     if GENERIC_TITLE_RE.search(title):
         raise PipelineError("Special Bulletin title uses a forbidden generic label or leading date")
 

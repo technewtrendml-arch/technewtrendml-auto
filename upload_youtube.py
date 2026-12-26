@@ -90,10 +90,10 @@ def shown_stories(script: dict, key: str) -> list[dict]:
 
 def _clean_upload_title(title: str, short: bool = False) -> str:
     """Apply final single-topic hook sanitization before YouTube upload (no trailing :, <= 65 core chars)."""
-    import product_visuals as pv
+    import text_clean as tc
 
     raw = re.sub(r"[<>]", "", str(title or "")).strip()
-    core = pv.sanitize_hook_title(raw, max_core=65)
+    core = tc.sanitize_hook_title(raw, max_core=65)
     if short:
         return f"{core} #Shorts"[:100].strip()
     return core[:100].strip()

@@ -2249,6 +2249,67 @@ class Pronunciation(unittest.TestCase):
             with Image.open(out_thumb) as im:
                 self.assertEqual(im.size, (1280, 720))
 
+    def test_daily_special_expansion_graceful_floor_and_lightweight_radar(self):
+        import daily_special as ds
+        import text_clean as tc
+
+        # 1. text_clean (used by breaking_radar.py) works cleanly without Pillow/numpy
+        self.assertEqual(tc.clean_thumb_text("Gemini ക്യാട്ട"), "വലിയ മാറ്റം!")
+        self.assertEqual(tc.sanitize_hook_title("iPhone 17 Air ഫോൺ: ഖത്തറിൽ ₹15,000 ലാഭം! | Other News:"),
+                         "iPhone 17 Air: ഖത്തറിൽ ₹15,000 ലാഭം!")
+
+        # 2. 71-char Gemini title is cleanly trimmed to <= 65 chars BEFORE _check_title runs (no wasted retry!)
+        sample = ds._offline_sample_script("saturday", [])
+        sample["title"] = "₹299 മുതൽ ₹1,999 വരെയുള്ള 5 കിടിലൻ Amazon India Budget Gadgets: വാങ്ങണോ?"
+        self.assertGreater(len(sample["title"]), 65)
+        validated = ds.validate_daily_script(sample, "saturday")
+        self.assertLessEqual(len(validated["title"]), 65)
+
+        # 3. Smart auto-expansion expands a 1516-char borderline draft over 1800 chars on attempt 1
+        base_seg = "1,699 രൂപയ്ക്ക് കിട്ടുന്ന പോർട്ടബിൾ ഡിജിറ്റൽ ടയർ ഇൻഫ്ലേറ്റർ കാർ, ബൈക്ക്, ഇവി ടയറുകളിൽ കൃത്യമായ എയർ പ്രഷർ പരിശോധിക്കാൻ സഹായിക്കുന്നു. "
+        seg_text_300 = (base_seg * 3)[:303]  # 5 * 303 = 1515 chars
+        short_draft = {
+            **sample,
+            "title": "₹299–₹1,999: 4 കിടിലൻ Budget Gadgets & Amazon ഡീലുകൾ!",
+            "segments": [
+                {"label": f"PART {i+1}", "product_name": "Qubo Inflator", "category": "ev",
+                 "image_query": "portable tire inflator", "india_price": "₹1,699", "gulf_price": "",
+                 "badge": "BUDGET", "highlights": ["Auto Cut-Off"], "verdict": "നല്ല വാല്യൂ",
+                 "tts_text": seg_text_300 + (" അവസാന തീരുമാനം നിങ്ങളുടേതാണ്." if i == 4 else "")}
+                for i in range(5)
+            ],
+        }
+        expanded_payload = {
+            "segments": [
+                {"index": 0, "tts_text": seg_text_300 + " " + base_seg * 2},
+                {"index": 1, "tts_text": seg_text_300 + " " + base_seg * 2},
+            ]
+        }
+
+        class _FakeWriter:
+            def __init__(self, replies):
+                self._it = iter(replies)
+            def reply(self, prompt, schema, rounds=1):
+                return json.dumps(next(self._it), ensure_ascii=False)
+
+        with mock.patch.object(ds.radar, "collect_candidates", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            res = ds.generate_daily_script("saturday", dry_run=False, writer=_FakeWriter([short_draft, expanded_payload]))
+        self.assertGreaterEqual(sum(len(s["tts_text"]) for s in res["segments"]), 1800)
+
+        # 4. Attempt 3 graceful floor (1450 chars) accepts a crisp 1516-char (~89s) episode if expansion didn't reach 1800
+        no_gain = {"segments": [{"index": 0, "tts_text": "ചെറുത്"}]}
+        with mock.patch.object(ds.radar, "collect_candidates", return_value=[]), \
+                mock.patch.object(ds.qg.time, "sleep"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            res3 = ds.generate_daily_script(
+                "saturday", dry_run=False,
+                writer=_FakeWriter([short_draft, no_gain, short_draft, no_gain, short_draft, no_gain]),
+            )
+        total3 = sum(len(s["tts_text"]) for s in res3["segments"])
+        self.assertGreaterEqual(total3, 1450)
+        self.assertLess(total3, 1800)
+
 
 if __name__ == "__main__":
     unittest.main()

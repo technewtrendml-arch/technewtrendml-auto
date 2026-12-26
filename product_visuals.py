@@ -21,6 +21,7 @@ import requests
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 import quality_gate as qg
+import text_clean as tc
 from captions import TextPainter
 from common import PipelineError, setting
 
@@ -216,12 +217,7 @@ def candidate_matches_model(url: str, meta_text: str, product_name: str, categor
 
 def _sanitize_overlay_text(text: str) -> str:
     """Strip unsupported emojis and normalize math symbols so NotoSans/Malayalam never emit tofu □."""
-    clean = " ".join(str(text or "").split()).strip()
-    for src, dst in (("≈", "~"), ("→", "->"), ("←", "<-"), ("✓", "+"), ("✔", "+"), ("✗", "-"), ("✘", "-")):
-        clean = clean.replace(src, dst)
-    # Remove pictograph/emoji ranges so NotoSans never emits tofu □ for decorative emojis
-    clean = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf]", "", clean)
-    return " ".join(clean.split()).strip()
+    return tc.sanitize_overlay_text(text)
 
 
 def draw_shaped_text(
@@ -1108,101 +1104,13 @@ def build_showcase_slide(
     return canvas
 
 
-# Broken/gibberish Malayalam tokens observed from LLM hallucinations (never render on thumbnails/titles!)
-_BROKEN_ML_WORDS = ("ക്യാട്ട", "ക്യാറ്റ്", "ഗ്ലിച്ച്", "സ്‌പെക്‌", "അപ്ഡേറ്റ്‌:")
-_MALFORMED_ML_RE = re.compile(
-    r"(?:^|\s)[\u0d3e-\u0d4d]|"     # isolated vowel sign or virama at start of a word
-    r"\u0d4d\u0d4d|"                 # double virama (invalid cluster)
-    r"[\u0d3e-\u0d4c]{2,}",          # stacked Malayalam vowel signs
-)
-# Redundant filler 'ഫോൺ' immediately after an explicit smartphone model name
-_MODEL_FILLER_PHONE_RE = re.compile(
-    r"(\b(?:iPhone\s*\d{1,2}(?:\s*(?:Pro|Max|Plus|Air|Mini|e))?|"
-    r"Galaxy\s*[SZAM]\d{1,2}(?:\s*(?:Ultra|Plus|FE|Pro))?|"
-    r"Pixel\s*\d{1,2}(?:\s*(?:Pro|XL|a))?|"
-    r"OnePlus\s*\d{1,2}[RT]?|"
-    r"Xiaomi\s*\d{1,2}(?:\s*(?:Ultra|Pro))?|"
-    r"Redmi\s*Note\s*\d{1,2}(?:\s*(?:Pro|Plus))?|"
-    r"S2[3-9](?:\s*(?:Ultra|Plus|FE))?))\s+ഫോൺ(?![\u0d00-\u0d7f])",
-    re.IGNORECASE,
-)
-
-
-def _has_broken_malayalam(text: str) -> bool:
-    """Detect nonsensical/hallucinated or Unicode-malformed Malayalam words before rendering."""
-    if not text:
-        return False
-    if any(bad in text for bad in _BROKEN_ML_WORDS):
-        return True
-    if _MALFORMED_ML_RE.search(text):
-        return True
-    return False
-
-
-def sanitize_hook_title(title: str, *, max_core: int = 65, suffix: str = "") -> str:
-    """Enforce a clean, single-topic, hook-first title (55-65 chars before @technewtrendml):
-    - Strips trailing colons (:), extra punctuation, and redundant 'ഫോൺ' after model names
-    - Rejects/trims two unrelated stories crammed into one title via ' | ', ' ; ', or ' + '
-      (while preserving genuine 'A vs B' comparisons like 'India vs Qatar')
-    - Keeps concise mobile-friendly length.
-    """
-    clean = _sanitize_overlay_text(title)
-    clean = _MODEL_FILLER_PHONE_RE.sub(r"\1", clean)
-    # Remove channel suffix temporarily so we clean the core hook cleanly
-    clean = re.sub(r"\s*\|\s*@technewtrendml\s*$", "", clean, flags=re.IGNORECASE).strip()
-    clean = re.sub(r"\s*#Shorts\s*$", "", clean, flags=re.IGNORECASE).strip()
-
-    # Single-topic guard: if 2+ pipe/semicolon-separated clauses exist and the 2nd isn't a subtitle/comparison
-    if " | " in clean:
-        parts = [p.strip() for p in clean.split(" | ") if p.strip()]
-        if len(parts) >= 2 and not re.search(r"\b(?:live|malayalam|india\s+vs|qatar|watch\s+along|comparison)\b", parts[1], re.I):
-            clean = parts[0]
-    if " ; " in clean:
-        clean = clean.split(" ; ", 1)[0].strip()
-
-    # Strip trailing colons, hyphens, commas, pipes, and duplicate punctuation
-    clean = re.sub(r"\s*[:;|,\-–—]+\s*$", "", clean).strip()
-    clean = re.sub(r"([!?])\1{2,}", r"\1", clean)
-    clean = re.sub(r"\s{2,}", " ", clean).strip()
-
-    if len(clean) > max_core:
-        words = clean.split()
-        while len(words) > 2 and len(" ".join(words)) > max_core:
-            words.pop()
-        clean = re.sub(r"\s*[:;|,\-–—]+\s*$", "", " ".join(words)).strip()
-
-    if suffix:
-        full = f"{clean}{suffix}"
-        return full[:100].rstrip(" :-|")
-    return clean
+_has_broken_malayalam = tc.has_broken_malayalam
+sanitize_hook_title = tc.sanitize_hook_title
 
 
 def validate_thumb_text(text: str, fallback: str = "വലിയ മാറ്റം!") -> str:
-    """Enforce 2-4 crisp high-impact bold words for YouTube thumbnails:
-    - Strips trailing colons (:), extra punctuation, and redundant 'ഫോൺ' after model names
-    - Rejects broken/nonsensical Malayalam hallucinations (e.g. 'Gemini ക്യാട്ട')
-    - Enforces zero tofu/missing glyphs via Quality Gate.
-    """
-    clean = _sanitize_overlay_text(text)
-    clean = _MODEL_FILLER_PHONE_RE.sub(r"\1", clean)
-    # Strip colons, pipes, dashes, quotes, brackets & stray commas (preserve thousands commas in ₹15,000!)
-    clean = re.sub(r"[:;|()\[\]\"'–—]|(?<!\d),|,(?!\d)", " ", clean)
-    clean = re.sub(r"\s+", " ", clean).strip()
-    clean = re.sub(r"([!?])\1{2,}", r"\1", clean)
-
-    if _has_broken_malayalam(clean):
-        clean = fallback
-
-    words = [w.strip(":;,-") for w in clean.split() if w.strip(":;,-")]
-    if len(words) > 4:
-        words = words[:4]
-    if len(words) < 2:
-        clean = fallback
-    else:
-        clean = " ".join(words)
-    clean = re.sub(r"\s*[:;,\-–—]+\s*$", "", clean).strip()
-    if _has_broken_malayalam(clean) or len(clean.split()) < 2:
-        clean = fallback
+    """Enforce 2-4 crisp high-impact bold words for YouTube thumbnails + HarfBuzz zero-tofu gate."""
+    clean = tc.clean_thumb_text(text, fallback=fallback)
     qg.assert_no_missing_glyphs(clean, label="thumbnail overlay text")
     return clean
 

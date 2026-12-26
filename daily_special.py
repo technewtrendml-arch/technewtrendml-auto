@@ -143,6 +143,15 @@ class DailyScriptDraft(BaseModel):
     segments: list[DailySegment]
 
 
+class ExpandedSegment(BaseModel):
+    index: int
+    tts_text: str
+
+
+class SegmentExpansionDraft(BaseModel):
+    segments: list[ExpandedSegment]
+
+
 DAILY_PROMPT = """You are the senior Malayalam tech scriptwriter for "@technewtrendml".
 Write today's Daily Special episode: "{show_name}" ({day_key}).
 Editorial focus: {focus}
@@ -156,7 +165,7 @@ STRICT RULES:
 4. Dynamic, Non-Boring Malayalam Flow: Write crisp, conversational, punchy, fast-paced Malayalam — zero robotic filler sentences or stiff templates. Format numbers as DIGITS (e.g. 299, 1999, 5000, 120, 2026 — NOT Malayalam number words). Avoid long English sentences inside tts_text.
 5. Zero Banned Fillers: NEVER use കൂട്ടുകാരെ, നന്ദി, സന്തോഷം, or സ്വാഗതം.
 6. Zero Third-Party Channels: NEVER mention NSF, LabPadre, Everyday Astronaut, or any other YouTube creator.
-7. Target Length (STRICT — DO NOT WRITE SHORT SCRIPTS!): {w_low} to {w_high} crisp Malayalam words total ({min_chars}+ Malayalam characters across 5-6 detailed segments = {m_low}-{m_high} minutes spoken at 17 chars/sec). Each segment MUST contain 4-6 substantive Malayalam sentences with real specs, prices, comparisons, and pros/cons — NEVER output a 700-char summary!
+7. Target Length (STRICT — WRITE FULL DETAILED SEGMENTS!): Write **5 rich segments** where EACH segment explicitly targets **420–480 Malayalam characters** (aiming for **2,200+ Malayalam characters total** for Mon-Sat wide / {min_chars}+ hard target; {w_low}–{w_high} words = {m_low}–{m_high} minutes spoken at 17 chars/sec). Pack EVERY segment with concrete specs, India vs Qatar / Amazon-Flipkart prices, real daily use-cases, honest pros/cons, and practical buyer advice — NEVER output a 250-char skimpy summary!
 8. Visual Product & Comparison Cards (MANDATORY for every segment — STRICT DEVICE MATCHING!):
    - product_name: exact single product/phone/gadget name discussed in THIS segment (e.g., "iPhone 16 Pro", "MacBook Air M3", "OnePlus Nord CE 5").
    - category: exact device category of THIS segment ONLY ("phone", "laptop", "tablet", "audio", "tv", "camera", "ev", "appliance", "space", or "general"). NEVER mix phones and laptops in the same segment's image_query!
@@ -311,18 +320,87 @@ def _offline_sample_script(day_key: str, deals: list[dict]) -> dict:
 
 
 def _min_spoken_chars(day_key: str) -> int:
-    """Minimum spoken Malayalam characters required so TTS audio easily clears the duration gate."""
+    """Primary spoken Malayalam character target so TTS audio comfortably reaches full episode length."""
     if day_key == "budget_gadget":
         return 600   # ~35s+ (>= 30s Short floor)
     if day_key == "sunday":
-        return 4200  # ~4+ min hard floor (prompt targets 8+ min)
-    return 1800      # ~105s+ hard floor (comfortably clears 60s wide gate; prompt targets 3-4 min)
+        return 4200  # ~4+ min target (prompt aims 8+ min)
+    return 1800      # ~105s+ target (prompt aims 2,200+ chars across 5 segments)
 
 
-def validate_daily_script(data: dict, day_key: str, *, enforce_length: bool = False) -> dict:
+def _graceful_floor_chars(day_key: str) -> int:
+    """Last-resort floor ONLY on attempt 3 so a crisp ~85-90s script is never thrown away."""
+    if day_key == "budget_gadget":
+        return 500   # ~30s Short floor
+    if day_key == "sunday":
+        return 3200  # ~3+ min last-resort floor
+    return 1450      # ~85s graceful floor (e.g., accepts a clean 1516-char / 89s episode on attempt 3)
+
+
+def _expand_short_segments(
+    raw_data: dict,
+    day_key: str,
+    min_chars: int,
+    llm: Writer,
+) -> dict:
+    """Targeted expansion pass: when a draft is borderline short (1200..min_chars-1), expand ONLY
+    the shortest 2-3 segments to ~450-520 Malayalam chars each instead of regenerating from scratch.
+    """
+    segs = raw_data.get("segments") or []
+    if not isinstance(segs, list) or not segs:
+        return raw_data
+    indexed = [(i, len(str(s.get("tts_text") or ""))) for i, s in enumerate(segs) if isinstance(s, dict)]
+    if not indexed:
+        return raw_data
+    indexed.sort(key=lambda item: item[1])
+    pick = [idx for idx, _ in indexed[:min(3, len(indexed))]]
+    needed = max(350, min_chars - sum(ln for _, ln in indexed) + 260)
+    per_seg_target = max(440, min(560, int(max(ln for _, ln in indexed) + needed / max(1, len(pick)))))
+
+    subset = [
+        {
+            "index": i,
+            "label": segs[i].get("label", f"PART {i + 1}"),
+            "product_name": segs[i].get("product_name", ""),
+            "india_price": segs[i].get("india_price", ""),
+            "gulf_price": segs[i].get("gulf_price", ""),
+            "highlights": segs[i].get("highlights", []),
+            "current_tts_text": segs[i].get("tts_text", ""),
+        }
+        for i in pick
+    ]
+    expand_prompt = (
+        f"You are expanding short Malayalam segments for @technewtrendml ({WEEKLY_PROGRAM[day_key]['name']}).\n"
+        f"Expand EACH listed segment below to **{per_seg_target}–{per_seg_target + 80} Malayalam characters** "
+        f"by adding concrete real-world specs, India/Qatar or Amazon/Flipkart price value, practical daily use-cases, "
+        f"honest pros/cons, and buyer advice.\n"
+        f"STRICT RULES:\n"
+        f"- Keep crisp, punchy spoken Malayalam; use DIGITS for numbers (299, 1999, 5000, 120).\n"
+        f"- ZERO banned fillers (കൂട്ടുകാരെ, നന്ദി, സന്തോഷം, സ്വാഗതം), ZERO third-party channels, ZERO opening disclaimers.\n"
+        f"- If index {len(segs) - 1} (the final segment) is included, end it with: അവസാന തീരുമാനം നിങ്ങളുടേതാണ്.\n"
+        f"Return JSON matching SegmentExpansionDraft schema.\n\n"
+        f"SEGMENTS TO EXPAND:\n{json.dumps(subset, ensure_ascii=False)}"
+    )
+    try:
+        expanded_raw = llm.reply(expand_prompt, SegmentExpansionDraft, rounds=1)
+        expanded = SegmentExpansionDraft.model_validate_json(_json_object(expanded_raw))
+        merged = {**raw_data, "segments": [dict(s) if isinstance(s, dict) else s for s in segs]}
+        for item in expanded.segments:
+            if 0 <= item.index < len(merged["segments"]) and isinstance(merged["segments"][item.index], dict):
+                new_text = _clean(item.tts_text)
+                if len(new_text) > len(str(merged["segments"][item.index].get("tts_text") or "")):
+                    merged["segments"][item.index]["tts_text"] = new_text
+        return merged
+    except Exception as err:
+        print(f"  Targeted segment expansion skipped ({type(err).__name__}: {str(err)[:120]})")
+        return raw_data
+
+
+def validate_daily_script(data: dict, day_key: str, *, enforce_length: bool = False,
+                          min_chars_override: int | None = None) -> dict:
     if day_key not in WEEKLY_PROGRAM:
         raise PipelineError(f"Unknown daily special key: {day_key}")
-    title = pv.sanitize_hook_title(_check_title(str(data.get("title") or "")), max_core=65)
+    title = _check_title(pv.sanitize_hook_title(str(data.get("title") or ""), max_core=65))
     if GENERIC_TITLE_RE.search(title):
         raise PipelineError("Daily Special title uses a forbidden generic label or leading date")
     segments = data.get("segments") or []
@@ -350,7 +428,7 @@ def validate_daily_script(data: dict, day_key: str, *, enforce_length: bool = Fa
     cleaned[-1]["tts_text"] = qg.ensure_signoff(cleaned[-1]["tts_text"])
     if enforce_length:
         total_chars = sum(len(s["tts_text"]) for s in cleaned)
-        min_chars = _min_spoken_chars(day_key)
+        min_chars = min_chars_override if min_chars_override is not None else _min_spoken_chars(day_key)
         if total_chars < min_chars:
             est_sec = total_chars / 17.0
             raise ValueError(
@@ -417,19 +495,37 @@ def generate_daily_script(day_key: str, dry_run: bool = False, writer: Writer | 
     ) + "\n\nCONTEXT:\n" + json.dumps(context, ensure_ascii=False)
 
     last_error = {"msg": ""}
+    graceful_floor = _graceful_floor_chars(day_key)
+    expand_low = 1200 if day_key != "budget_gadget" else 350
 
-    def _ask(_attempt: int) -> dict:
+    def _ask(attempt: int) -> dict:
         llm = writer or Writer(live=True)
         feedback = (
             f"\n\nPREVIOUS DRAFT REJECTED ({last_error['msg']}). "
-            f"Fix that exact issue: write at least {min_chars} Malayalam characters across 5 detailed segments, "
-            "keep title <= 58 chars combining searchable English product/brand words + a crisp Malayalam phrase, "
+            f"Fix that exact issue: write 5 detailed segments of 420-480 Malayalam characters EACH "
+            f"(2,200+ total / at least {min_chars} chars), "
+            "keep title <= 60 chars combining searchable English product/brand words + a crisp Malayalam phrase, "
             "use digits (not Malayalam number words), and end with അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."
         ) if last_error["msg"] else ""
         try:
             raw = llm.reply(prompt + feedback, DailyScriptDraft, rounds=1)
             parsed = DailyScriptDraft.model_validate_json(_json_object(raw))
-            return validate_daily_script(parsed.model_dump(), day_key, enforce_length=True)
+            draft_dict = parsed.model_dump()
+            # Smart Auto-Expansion Retry: if borderline short (1200..min_chars-1), expand ONLY the shortest
+            # segments cleanly before validating instead of discarding a good script!
+            cur_chars = sum(len(str(s.get("tts_text") or "")) for s in draft_dict.get("segments") or [])
+            if expand_low <= cur_chars < min_chars:
+                print(f"  Daily Special draft borderline short ({cur_chars}/{min_chars} chars); running targeted segment expansion")
+                draft_dict = _expand_short_segments(draft_dict, day_key, min_chars, llm)
+                new_chars = sum(len(str(s.get("tts_text") or "")) for s in draft_dict.get("segments") or [])
+                print(f"  After targeted expansion: {new_chars} chars")
+            # Graceful Floor ONLY on final attempt (attempt 3) so a good ~85-90s script isn't wasted
+            effective_min = graceful_floor if attempt >= 3 else min_chars
+            if attempt >= 3:
+                cur_final = sum(len(str(s.get("tts_text") or "")) for s in draft_dict.get("segments") or [])
+                if graceful_floor <= cur_final < min_chars:
+                    print(f"  Attempt 3 graceful floor active: accepting crisp {cur_final}-char (~{cur_final / 17.0:.0f}s) episode (>= {graceful_floor} chars)")
+            return validate_daily_script(draft_dict, day_key, enforce_length=True, min_chars_override=effective_min)
         except (PipelineError, ValueError) as err:
             last_error["msg"] = str(err)[:240]
             raise

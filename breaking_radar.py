@@ -265,13 +265,13 @@ def score_candidates(candidates: list[dict], writer: Writer | None = None) -> tu
     raw = llm.reply(prompt, RadarScores, rounds=1)
     parsed = RadarScores.model_validate_json(_json_object(raw))
 
-    import product_visuals as pv
+    import text_clean as tc
 
     alerts = []
     for alert in parsed.alerts:
         if not (0 <= alert.id < len(candidates)) or alert.virality_score < VIRALITY_THRESHOLD:
             continue
-        title = pv.sanitize_hook_title(_clean(alert.high_ctr_title), max_core=65)
+        title = tc.sanitize_hook_title(_clean(alert.high_ctr_title), max_core=65)
         angle = _clean(alert.malayalam_angle)
         if THIRD_PARTY_CHANNELS_RE.search(f"{title} {angle}") or GENERIC_TITLE_RE.search(title):
             continue
@@ -285,7 +285,7 @@ def score_candidates(candidates: list[dict], writer: Writer | None = None) -> tu
             "headline": item["title"],
             "url": item["url"],
             "high_ctr_title": title,
-            "thumbnail_text": pv.validate_thumb_text(_clean(alert.thumbnail_text or ""), fallback="വലിയ വാർത്ത!"),
+            "thumbnail_text": tc.clean_thumb_text(_clean(alert.thumbnail_text or ""), fallback="വലിയ വാർത്ത!"),
             "malayalam_angle": angle,
         })
     alerts.sort(key=lambda a: a["virality_score"], reverse=True)

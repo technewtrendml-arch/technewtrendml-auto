@@ -1,0 +1,104 @@
+"""Zero-dependency text sanitizers for titles, thumbnail hooks, and Malayalam quality guards.
+
+Kept strictly Python-stdlib only (NO Pillow, numpy, or HarfBuzz imports) so lightweight
+workflows like breaking_radar.yml can import it without heavy rendering dependencies.
+"""
+import re
+
+# Broken/gibberish Malayalam tokens observed from LLM hallucinations (never render on thumbnails/titles!)
+BROKEN_ML_WORDS = ("ക്യാട്ട", "ക്യാറ്റ്", "ഗ്ലിച്ച്", "സ്‌പെക്‌", "അപ്ഡേറ്റ്‌:")
+MALFORMED_ML_RE = re.compile(
+    r"(?:^|\s)[\u0d3e-\u0d4d]|"     # isolated vowel sign or virama at start of a word
+    r"\u0d4d\u0d4d|"                 # double virama (invalid cluster)
+    r"[\u0d3e-\u0d4c]{2,}",          # stacked Malayalam vowel signs
+)
+# Redundant filler 'ഫോൺ' immediately after an explicit smartphone model name
+MODEL_FILLER_PHONE_RE = re.compile(
+    r"(\b(?:iPhone\s*\d{1,2}(?:\s*(?:Pro|Max|Plus|Air|Mini|e))?|"
+    r"Galaxy\s*[SZAM]\d{1,2}(?:\s*(?:Ultra|Plus|FE|Pro))?|"
+    r"Pixel\s*\d{1,2}(?:\s*(?:Pro|XL|a))?|"
+    r"OnePlus\s*\d{1,2}[RT]?|"
+    r"Xiaomi\s*\d{1,2}(?:\s*(?:Ultra|Pro))?|"
+    r"Redmi\s*Note\s*\d{1,2}(?:\s*(?:Pro|Plus))?|"
+    r"S2[3-9](?:\s*(?:Ultra|Plus|FE))?))\s+ഫോൺ(?![\u0d00-\u0d7f])",
+    re.IGNORECASE,
+)
+
+
+def sanitize_overlay_text(text: str) -> str:
+    """Strip unsupported emojis and normalize math symbols so NotoSans/Malayalam never emit tofu □."""
+    clean = " ".join(str(text or "").split()).strip()
+    for src, dst in (("≈", "~"), ("→", "->"), ("←", "<-"), ("✓", "+"), ("✔", "+"), ("✗", "-"), ("✘", "-")):
+        clean = clean.replace(src, dst)
+    clean = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf]", "", clean)
+    return " ".join(clean.split()).strip()
+
+
+def has_broken_malayalam(text: str) -> bool:
+    """Detect nonsensical/hallucinated or Unicode-malformed Malayalam words before rendering."""
+    if not text:
+        return False
+    if any(bad in text for bad in BROKEN_ML_WORDS):
+        return True
+    if MALFORMED_ML_RE.search(text):
+        return True
+    return False
+
+
+def sanitize_hook_title(title: str, *, max_core: int = 65, suffix: str = "") -> str:
+    """Enforce a clean, single-topic, hook-first title (55-65 chars before @technewtrendml):
+    - Strips trailing colons (:), extra punctuation, and redundant 'ഫോൺ' after model names
+    - Rejects/trims two unrelated stories crammed into one title via ' | ' or ' ; '
+      (while preserving genuine 'A vs B' comparisons like 'India vs Qatar')
+    - Keeps concise mobile-friendly length.
+    """
+    clean = sanitize_overlay_text(title)
+    clean = MODEL_FILLER_PHONE_RE.sub(r"\1", clean)
+    clean = re.sub(r"\s*\|\s*@technewtrendml\s*$", "", clean, flags=re.IGNORECASE).strip()
+    clean = re.sub(r"\s*#Shorts\s*$", "", clean, flags=re.IGNORECASE).strip()
+
+    if " | " in clean:
+        parts = [p.strip() for p in clean.split(" | ") if p.strip()]
+        if len(parts) >= 2 and not re.search(
+            r"\b(?:live|malayalam|india\s+vs|qatar|watch\s+along|comparison)\b", parts[1], re.I
+        ):
+            clean = parts[0]
+    if " ; " in clean:
+        clean = clean.split(" ; ", 1)[0].strip()
+
+    clean = re.sub(r"\s*[:;|,\-–—]+\s*$", "", clean).strip()
+    clean = re.sub(r"([!?])\1{2,}", r"\1", clean)
+    clean = re.sub(r"\s{2,}", " ", clean).strip()
+
+    if len(clean) > max_core:
+        words = clean.split()
+        while len(words) > 2 and len(" ".join(words)) > max_core:
+            words.pop()
+        clean = re.sub(r"\s*[:;|,\-–—]+\s*$", "", " ".join(words)).strip()
+
+    if suffix:
+        full = f"{clean}{suffix}"
+        return full[:100].rstrip(" :-|")
+    return clean
+
+
+def clean_thumb_text(text: str, fallback: str = "വലിയ മാറ്റം!") -> str:
+    """Enforce 2-4 crisp high-impact bold words for YouTube thumbnails (pure-stdlib, no HarfBuzz)."""
+    clean = sanitize_overlay_text(text)
+    clean = MODEL_FILLER_PHONE_RE.sub(r"\1", clean)
+    # Preserve thousands commas inside numbers like ₹15,000 while stripping stray punctuation
+    clean = re.sub(r"[:;|()\[\]\"'–—]|(?<!\d),|,(?!\d)", " ", clean)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    clean = re.sub(r"([!?])\1{2,}", r"\1", clean)
+
+    if has_broken_malayalam(clean):
+        clean = fallback
+
+    words = [w.strip(":;,-") for w in clean.split() if w.strip(":;,-")]
+    if len(words) > 4:
+        words = words[:4]
+    clean = " ".join(words) if len(words) >= 2 else fallback
+    clean = re.sub(r"\s*[:;,\-–—]+\s*$", "", clean).strip()
+    if has_broken_malayalam(clean) or len(clean.split()) < 2:
+        clean = fallback
+    return clean
