@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 import numpy as np
 import requests
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 import quality_gate as qg
 from captions import TextPainter
@@ -32,25 +32,41 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 BLOCKED_IMAGE_DOMAINS = (
-    "shutterstock", "getty", "gettyimages", "alamy", "istock", "istockphoto",
-    "dreamstime", "123rf", "depositphotos", "vecteezy", "ytimg.com", "youtube.com",
-    "nasaspaceflight", "labpadre", "everydayastronaut", "stock.adobe", "watermark",
-    "clipart", "greetingsisland", "freepik", "pngtree", "canva.com", "pinterest",
+    "gsmarena", "gsm-arena", "gsmarena.com", "shutterstock", "getty", "gettyimages",
+    "alamy", "istock", "istockphoto", "dreamstime", "123rf", "depositphotos",
+    "vecteezy", "ytimg.com", "youtube.com", "nasaspaceflight", "labpadre",
+    "everydayastronaut", "stock.adobe", "watermark", "clipart", "greetingsisland",
+    "freepik", "pngtree", "canva.com", "pinterest", "instagram.com", "cdninstagram",
+    "facebook.com", "fbcdn.net", "fbsbx.com",
 )
-# Official manufacturer & trusted studio press-render domains prioritized first
+# Official manufacturer & clean watermark-free press-render domains prioritized first (NO gsmarena!)
 OFFICIAL_RENDER_DOMAINS = (
     "images.samsung.com", "samsung.com", "store.storeimages.cdn-apple.com", "apple.com",
-    "fdn2.gsmarena.com", "gsmarena.com", "store.google.com", "lh3.googleusercontent.com",
-    "oneplus.com", "oasis.opstatics.com", "i02.appmifile.com", "mi.com", "xiaomi.com",
-    "nothing.tech", "motorola.com", "sony.com", "dell.com", "asus.com", "lenovo.com",
-    "hp.com", "spacex.com", "nasa.gov", "upload.wikimedia.org",
+    "store.google.com", "lh3.googleusercontent.com", "oneplus.com", "oasis.opstatics.com",
+    "i02.appmifile.com", "mi.com", "xiaomi.com", "nothing.tech", "motorola.com",
+    "sony.com", "dell.com", "asus.com", "lenovo.com", "hp.com", "spacex.com",
+    "nasa.gov", "upload.wikimedia.org", "commons.wikimedia.org",
 )
 NON_PRODUCT_ART_RE = re.compile(
     r"\b(?:castle|fantasy|abstract|cartoon|illustration|drawing|sketch|clipart|vector|"
     r"wallpaper|collage|infographic|meme|mockup\s*template|hand\s*drawn|watercolor|"
+    r"keyboard|keyboards|webpage|website|browser|popup|pop-up|screenshot|screenshots|"
+    r"instagram|facebook|whatsapp\s*ui|login|signup|sign-up|notification|banner|flyer|poster|"
+    r"gsmarena|\bgsm\b|watermark|stock\s*photo|"
     r"forest|autumn|woods|trees|mountain|ocean|beach|sunset|sunrise|flower|garden|"
     r"railway|railroad|surreal|conceptual|nature|landscape|wildlife|animal|meadow|waterfall)\b", re.I,
 )
+# Generic brand names that alone are NEVER sufficient for exact product matching when a specific model exists
+GENERIC_BRAND_TOKENS = {
+    "samsung", "apple", "google", "xiaomi", "redmi", "oneplus", "nothing", "sony",
+    "dell", "asus", "lenovo", "hp", "motorola", "vivo", "oppo", "realme", "poco",
+    "iqoo", "tata", "mahindra", "tesla", "byd", "canon", "nikon", "fujifilm", "dji",
+    "spacex", "nasa", "amazon", "flipkart", "phone", "smartphone", "mobile", "laptop",
+    "tablet", "watch", "earbuds", "headphones", "camera", "tv", "gadget", "pro", "max",
+    "plus", "ultra", "air", "mini", "lite", "titanium", "desert", "black", "white",
+    "blue", "silver", "gray", "grey", "gold", "green", "official", "product", "render",
+    "photo", "image", "studio", "new", "best", "india", "qatar", "price", "review",
+}
 MIN_PRODUCT_W = 600
 MIN_PRODUCT_H = 600
 HTTP_TIMEOUT = 10
@@ -137,18 +153,65 @@ def detect_device_category(text: str, explicit: str = "") -> str:
     return "general"
 
 
+def extract_model_tokens(product_name: str) -> list[str]:
+    """Extract specific model identifiers (e.g. 's24', 'iphone 16', 'macbook', 'm3', 'pixel 9')
+    so we NEVER accept a generic brand-only match like bare 'Samsung' or 'Apple'.
+    """
+    raw = (product_name or "").lower()
+    raw = re.sub(r"[^a-z0-9\s\-]", " ", raw)
+    tokens: list[str] = []
+    # Multi-word specific model signatures (e.g. 'iphone 16', 'pixel 9', 'oneplus 13', 'galaxy s24', 'macbook air')
+    for m in re.finditer(
+        r"\b(iphone\s*\d{1,2}|galaxy\s*[szafm]\d{1,2}|pixel\s*\d{1,2}|oneplus\s*\d{1,2}|"
+        r"xiaomi\s*\d{1,2}|redmi\s*note\s*\d{1,2}|macbook\s*(?:air|pro)|ipad\s*(?:air|pro)|"
+        r"airpods\s*\d|nothing\s*phone\s*\d|starship\s*flight\s*\d{1,2}|falcon\s*\d)\b", raw,
+    ):
+        sig = " ".join(m.group(1).split())
+        if sig not in tokens:
+            tokens.append(sig)
+    # Alphanumeric model codes (s24, s25, m3, m4, a55, x200, zv-e10, wh-1000, a18, 16, 17)
+    for tok in re.findall(r"[a-z0-9]+", raw):
+        if tok in GENERIC_BRAND_TOKENS:
+            continue
+        if re.search(r"[a-z]", tok) and re.search(r"\d", tok):
+            if tok not in tokens:
+                tokens.append(tok)
+        elif len(tok) >= 3 and tok not in tokens:
+            tokens.append(tok)
+    return tokens
+
+
 def candidate_matches_category(url: str, meta_text: str, category: str) -> bool:
-    """Reject any candidate image with watermarks, non-product art, or a conflicting device category."""
+    """Reject any candidate image with watermarks, non-product art/UI, or a conflicting device category."""
     combined = f"{url or ''} {meta_text or ''}".replace("_", " ").replace("-", " ")
     low = combined.lower()
     if any(bad in low for bad in BLOCKED_IMAGE_DOMAINS):
         return False
-    if category != "general" and NON_PRODUCT_ART_RE.search(combined):
+    if NON_PRODUCT_ART_RE.search(combined):
         return False
     neg = CATEGORY_NEGATIVE_RE.get(category)
     if neg and neg.search(combined):
         return False
     return True
+
+
+def candidate_matches_model(url: str, meta_text: str, product_name: str, category: str) -> bool:
+    """Strictly require exact model-level match (never brand-only like bare 'Samsung' or 'Apple')."""
+    if not candidate_matches_category(url, meta_text, category):
+        return False
+    model_tokens = extract_model_tokens(product_name)
+    if not model_tokens:
+        return True
+    hay = re.sub(r"[^a-z0-9]+", " ", f"{url or ''} {meta_text or ''}".lower())
+    hay_compact = hay.replace(" ", "")
+    for tok in model_tokens:
+        tok_norm = re.sub(r"[^a-z0-9]+", " ", tok).strip()
+        tok_compact = tok_norm.replace(" ", "")
+        if not tok_compact:
+            continue
+        if tok_compact in hay_compact or (tok_norm and re.search(rf"\b{re.escape(tok_norm)}\b", hay)):
+            return True
+    return False
 
 
 def _sanitize_overlay_text(text: str) -> str:
@@ -184,11 +247,18 @@ def draw_shaped_text(
     size = font_size
     while max_width and painter.width(clean, size) > max_width and size > min_size:
         size -= 2
-    # If still wider than max_width at min_size, trim cleanly with ellipsis
+    # If still wider than max_width at min_size, trim cleanly at a word boundary (never chop a word mid-letter!)
     if max_width and painter.width(clean, size) > max_width:
-        while len(clean) > 4 and painter.width(clean + "...", size) > max_width:
-            clean = clean[:-1].rstrip()
-        clean = clean + "..."
+        words = clean.split()
+        while len(words) > 1 and painter.width(" ".join(words) + "...", size) > max_width:
+            words.pop()
+        cand = " ".join(words)
+        if painter.width(cand, size) <= max_width:
+            clean = cand
+        else:
+            while len(cand) > 4 and painter.width(cand + "...", size) > max_width:
+                cand = cand[:-1].rstrip()
+            clean = cand + "..."
 
     w_px = painter.width(clean, size)
     if align == "center":
@@ -355,13 +425,71 @@ def _extract_white_studio_cutout(im: Image.Image) -> Image.Image:
     return out
 
 
+def _is_white_webpage_or_ui(rgb: Image.Image) -> bool:
+    """Reject white webpage screenshots, popup UIs, and social-media cards masquerading as product photos."""
+    small = np.asarray(rgb.resize((240, 160), Image.Resampling.BILINEAR), dtype=np.uint8)
+    # Webpage screenshots have huge flat bright-white areas (>72%) AND horizontal header/bar seams at the top
+    bright_flat = (small.min(axis=2) >= 236) & ((small.max(axis=2) - small.min(axis=2)) <= 10)
+    white_ratio = float(bright_flat.mean())
+    if white_ratio < 0.72:
+        return False
+    # Check if top strip has a dark/gray browser toolbar or flat horizontal divider line across >65% of width
+    top_luma = small[:24].mean(axis=2)
+    row_diffs = np.abs(np.diff(top_luma, axis=0)).mean(axis=1)
+    has_chrome_bar = bool(float(row_diffs.max()) > 18.0 and float((top_luma.std(axis=1) < 22.0).mean()) > 0.5)
+    # Also reject if image is >86% blank white with tiny scattered text-line rows (typical webpage/table)
+    non_white_rows = float(((~bright_flat).mean(axis=1) > 0.04).mean())
+    return has_chrome_bar or (white_ratio > 0.86 and non_white_rows > 0.55)
+
+
+def _has_corner_watermark(rgb: Image.Image) -> bool:
+    """Detect crisp bottom-right news-site / GSMArena-style corner logo stamps over otherwise uniform edges."""
+    small = np.asarray(rgb.convert("L").resize((320, 200), Image.Resampling.BILINEAR), dtype=np.float32)
+    # Compare bottom-right corner strip (y: 84%-99%, x: 64%-99%) against bottom-left corner strip
+    br = small[168:198, 204:316]
+    bl = small[168:198, 4:116]
+    # Horizontal edge energy captures crisp text/logo letters stamped only in the bottom-right corner
+    br_edge = float(np.abs(np.diff(br, axis=1)).mean())
+    bl_edge = float(np.abs(np.diff(bl, axis=1)).mean())
+    # If bottom-left is clean/quiet studio backdrop (< 2.0 edge energy) while bottom-right has dense high-contrast
+    # lettering (> 14.0 edge energy and > 6x sharper than bottom-left), reject as a corner watermark!
+    if bl_edge < 2.2 and br_edge > 14.0 and br_edge > bl_edge * 6.5:
+        return True
+    return False
+
+
+def _enhance_dark_hardware(rgba: Image.Image) -> Image.Image:
+    """Apply a subtle studio brightness/contrast boost on dim dark-hardware photos so matte black /
+    titanium devices pop crisply against dark-gradient cards without blowing out highlights.
+    """
+    arr = np.asarray(rgba, dtype=np.uint8)
+    alpha = arr[..., 3]
+    fg_mask = alpha > 40
+    if not bool(fg_mask.any()):
+        return rgba
+    rgb = arr[..., :3]
+    luma = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+    fg_luma = float(luma[fg_mask].mean())
+    if fg_luma >= 105.0:
+        return rgba
+    rgb_img = rgba.convert("RGB")
+    boost = 1.18 if fg_luma < 72.0 else 1.11
+    rgb_img = ImageEnhance.Brightness(rgb_img).enhance(boost)
+    rgb_img = ImageEnhance.Contrast(rgb_img).enhance(1.10)
+    rgb_img = ImageEnhance.Sharpness(rgb_img).enhance(1.08)
+    out = rgb_img.convert("RGBA")
+    out.putalpha(rgba.getchannel("A"))
+    return out
+
+
 def _download_valid_image(
     url: str,
     dest: Path,
     min_w: int = MIN_PRODUCT_W,
     min_h: int = MIN_PRODUCT_H,
 ) -> Path | None:
-    """Download and validate a studio-grade product image (>= 600x600, sharp, watermark-free).
+    """Download and validate a studio-grade product image (>= 600x600, sharp, watermark-free,
+    not a white webpage/UI screenshot, and no bottom-right logo stamp).
     Preserves PNG alpha transparency whenever the source image is a transparent render.
     """
     if not url or any(bad in url.lower() for bad in BLOCKED_IMAGE_DOMAINS):
@@ -386,7 +514,6 @@ def _download_valid_image(
             has_alpha = _has_meaningful_alpha(im)
             if has_alpha:
                 rgba = im.convert("RGBA")
-                # Composite onto dark studio check canvas to evaluate sharpness & non-blankness
                 chk = Image.new("RGBA", rgba.size, (12, 22, 42, 255))
                 chk_rgb = Image.alpha_composite(chk, rgba).convert("RGB")
                 if float(np.array(chk_rgb.resize((64, 64)), np.uint8).std()) < 10.0:
@@ -401,6 +528,8 @@ def _download_valid_image(
             if float(np.array(rgb.resize((64, 64)), np.uint8).std()) < 10.0:
                 return None
             if not _is_sharp_enough(rgb):
+                return None
+            if _is_white_webpage_or_ui(rgb) or _has_corner_watermark(rgb):
                 return None
             dest.parent.mkdir(parents=True, exist_ok=True)
             rgb.save(dest, "JPEG", quality=93)
@@ -524,11 +653,22 @@ def _score_candidate(url: str, meta: str, query: str) -> int:
     return score
 
 
-def _fetch_single_query(query: str, dest: Path, category: str, seen_urls: set[str]) -> Path | None:
-    """Fetch ONE studio-grade image strictly matching `category` (official renders prioritized first)."""
+def _fetch_single_query(
+    query: str,
+    dest: Path,
+    category: str,
+    seen_urls: set[str],
+    *,
+    product_name: str = "",
+) -> Path | None:
+    """Fetch ONE studio-grade image strictly matching `category` AND exact `product_name` model tokens
+    (never accepting brand-only generic photos, stock UI/webpages, or watermarked sites).
+    """
     hint = CATEGORY_POSITIVE_HINTS.get(category, "")
     clean_base = query.strip()
     search_q = clean_base if (not hint or hint.split()[0] in clean_base.lower()) else f"{clean_base} {hint}"
+    model_target = (product_name or clean_base).strip()
+    has_specific_model = bool(extract_model_tokens(model_target))
 
     # Priority 1: Official product renders / transparent PNGs + Wikimedia Commons
     primary = (
@@ -536,28 +676,30 @@ def _fetch_single_query(query: str, dest: Path, category: str, seen_urls: set[st
         + _search_bing_images(clean_base, "official product photo")
         + _search_wikimedia(search_q)
     )
-    ranked_primary = sorted(primary, key=lambda item: _score_candidate(item[0], item[1], clean_base), reverse=True)
+    ranked_primary = sorted(primary, key=lambda item: _score_candidate(item[0], item[1], model_target), reverse=True)
     for url, meta in ranked_primary:
         if url in seen_urls:
             continue
-        if not candidate_matches_category(url, meta, category):
+        if not candidate_matches_model(url, meta, model_target, category):
             continue
         seen_urls.add(url)
         saved = _download_valid_image(url, dest)
         if saved:
             return saved
 
-    # Priority 2: Stock photography fallback (strictly >= 600x600 & category-guarded)
-    fallback = _search_pexels(search_q) + _search_pixabay(search_q)
-    for url, meta in fallback:
-        if url in seen_urls:
-            continue
-        if not candidate_matches_category(url, meta, category):
-            continue
-        seen_urls.add(url)
-        saved = _download_valid_image(url, dest)
-        if saved:
-            return saved
+    # Priority 2: Stock photography fallback ONLY when no specific hardware model is required
+    # (never let generic Pixabay/Pexels photos impersonate a specific model like S24 Ultra or iPhone 16 Pro!)
+    if not has_specific_model:
+        fallback = _search_pexels(search_q) + _search_pixabay(search_q)
+        for url, meta in fallback:
+            if url in seen_urls:
+                continue
+            if not candidate_matches_model(url, meta, model_target, category):
+                continue
+            seen_urls.add(url)
+            saved = _download_valid_image(url, dest)
+            if saved:
+                return saved
     return None
 
 
@@ -592,13 +734,13 @@ def fetch_image_for_segment(
             clean_attempts.append(cleaned_q)
 
     for q in clean_attempts:
-        digest = hashlib.sha1(f"v3:{category}:{q.lower()}".encode("utf-8")).hexdigest()[:10]
+        digest = hashlib.sha1(f"v4:{category}:{product_name.lower()}:{q.lower()}".encode("utf-8")).hexdigest()[:10]
         for ext in (".png", ".jpg"):
             cached = out_dir / f"seg_{seg_idx}_{category}_{digest}{ext}"
             if cached.is_file() and cached.stat().st_size > 15_000:
                 return cached, category
         target = out_dir / f"seg_{seg_idx}_{category}_{digest}.jpg"
-        saved = _fetch_single_query(q, target, category, used_urls)
+        saved = _fetch_single_query(q, target, category, used_urls, product_name=product_name or q)
         if saved:
             print(f"  Segment {seg_idx} [{category}] studio render matched for '{q[:45]}': {saved.name}")
             return saved, category
@@ -608,13 +750,13 @@ def fetch_image_for_segment(
 
 def fetch_product_images(queries: list[str], out_dir: Path, max_images: int = 4,
                          category: str = "") -> list[Path]:
-    """Fetch studio-grade high-resolution product images with strict category & watermark filtering."""
+    """Fetch studio-grade high-resolution product images with strict model, category & watermark filtering."""
     out_dir.mkdir(parents=True, exist_ok=True)
     found: list[Path] = []
     seen_urls: set[str] = set()
     clean_queries = [q.strip() for q in (queries or []) if str(q).strip()] or [
         "iPhone 16 Pro smartphone product",
-        "Apple MacBook Air laptop product",
+        "Apple MacBook Air M3 laptop product",
         "Samsung Galaxy S24 Ultra smartphone product",
     ]
 
@@ -622,7 +764,7 @@ def fetch_product_images(queries: list[str], out_dir: Path, max_images: int = 4,
         if len(found) >= max_images:
             break
         cat = detect_device_category(query, explicit=category)
-        digest = hashlib.sha1(f"v3:{cat}:{query.lower()}".encode("utf-8")).hexdigest()[:10]
+        digest = hashlib.sha1(f"v4:{cat}:{query.lower()}".encode("utf-8")).hexdigest()[:10]
         hit = None
         for ext in (".png", ".jpg"):
             cand = out_dir / f"prod_{q_idx}_{cat}_{digest}{ext}"
@@ -633,7 +775,7 @@ def fetch_product_images(queries: list[str], out_dir: Path, max_images: int = 4,
             found.append(hit)
             continue
         target = out_dir / f"prod_{q_idx}_{cat}_{digest}.jpg"
-        saved = _fetch_single_query(query, target, cat, seen_urls)
+        saved = _fetch_single_query(query, target, cat, seen_urls, product_name=query)
         if saved:
             print(f"  Product studio render [{cat}] fetched for '{query[:45]}': {saved.name}")
             found.append(saved)
@@ -670,6 +812,8 @@ def compose_studio_product_card(
         bbox = cutout.getchannel("A").point(lambda v: 255 if v > 16 else 0).getbbox()
         if bbox:
             cutout = cutout.crop(bbox)
+    # Gentle studio brightness/contrast lift for dark matte/titanium hardware
+    cutout = _enhance_dark_hardware(cutout)
 
     # 1. Dark-gradient studio backdrop + centered soft ambient spotlight glow + floor sheen
     if transparent_bg:
@@ -964,13 +1108,100 @@ def build_showcase_slide(
     return canvas
 
 
+# Broken/gibberish Malayalam tokens observed from LLM hallucinations (never render on thumbnails/titles!)
+_BROKEN_ML_WORDS = ("ക്യാട്ട", "ക്യാറ്റ്", "ഗ്ലിച്ച്", "സ്‌പെക്‌", "അപ്ഡേറ്റ്‌:")
+_MALFORMED_ML_RE = re.compile(
+    r"(?:^|\s)[\u0d3e-\u0d4d]|"     # isolated vowel sign or virama at start of a word
+    r"\u0d4d\u0d4d|"                 # double virama (invalid cluster)
+    r"[\u0d3e-\u0d4c]{2,}",          # stacked Malayalam vowel signs
+)
+# Redundant filler 'ഫോൺ' immediately after an explicit smartphone model name
+_MODEL_FILLER_PHONE_RE = re.compile(
+    r"(\b(?:iPhone\s*\d{1,2}(?:\s*(?:Pro|Max|Plus|Air|Mini|e))?|"
+    r"Galaxy\s*[SZAM]\d{1,2}(?:\s*(?:Ultra|Plus|FE|Pro))?|"
+    r"Pixel\s*\d{1,2}(?:\s*(?:Pro|XL|a))?|"
+    r"OnePlus\s*\d{1,2}[RT]?|"
+    r"Xiaomi\s*\d{1,2}(?:\s*(?:Ultra|Pro))?|"
+    r"Redmi\s*Note\s*\d{1,2}(?:\s*(?:Pro|Plus))?|"
+    r"S2[3-9](?:\s*(?:Ultra|Plus|FE))?))\s+ഫോൺ(?![\u0d00-\u0d7f])",
+    re.IGNORECASE,
+)
+
+
+def _has_broken_malayalam(text: str) -> bool:
+    """Detect nonsensical/hallucinated or Unicode-malformed Malayalam words before rendering."""
+    if not text:
+        return False
+    if any(bad in text for bad in _BROKEN_ML_WORDS):
+        return True
+    if _MALFORMED_ML_RE.search(text):
+        return True
+    return False
+
+
+def sanitize_hook_title(title: str, *, max_core: int = 65, suffix: str = "") -> str:
+    """Enforce a clean, single-topic, hook-first title (55-65 chars before @technewtrendml):
+    - Strips trailing colons (:), extra punctuation, and redundant 'ഫോൺ' after model names
+    - Rejects/trims two unrelated stories crammed into one title via ' | ', ' ; ', or ' + '
+      (while preserving genuine 'A vs B' comparisons like 'India vs Qatar')
+    - Keeps concise mobile-friendly length.
+    """
+    clean = _sanitize_overlay_text(title)
+    clean = _MODEL_FILLER_PHONE_RE.sub(r"\1", clean)
+    # Remove channel suffix temporarily so we clean the core hook cleanly
+    clean = re.sub(r"\s*\|\s*@technewtrendml\s*$", "", clean, flags=re.IGNORECASE).strip()
+    clean = re.sub(r"\s*#Shorts\s*$", "", clean, flags=re.IGNORECASE).strip()
+
+    # Single-topic guard: if 2+ pipe/semicolon-separated clauses exist and the 2nd isn't a subtitle/comparison
+    if " | " in clean:
+        parts = [p.strip() for p in clean.split(" | ") if p.strip()]
+        if len(parts) >= 2 and not re.search(r"\b(?:live|malayalam|india\s+vs|qatar|watch\s+along|comparison)\b", parts[1], re.I):
+            clean = parts[0]
+    if " ; " in clean:
+        clean = clean.split(" ; ", 1)[0].strip()
+
+    # Strip trailing colons, hyphens, commas, pipes, and duplicate punctuation
+    clean = re.sub(r"\s*[:;|,\-–—]+\s*$", "", clean).strip()
+    clean = re.sub(r"([!?])\1{2,}", r"\1", clean)
+    clean = re.sub(r"\s{2,}", " ", clean).strip()
+
+    if len(clean) > max_core:
+        words = clean.split()
+        while len(words) > 2 and len(" ".join(words)) > max_core:
+            words.pop()
+        clean = re.sub(r"\s*[:;|,\-–—]+\s*$", "", " ".join(words)).strip()
+
+    if suffix:
+        full = f"{clean}{suffix}"
+        return full[:100].rstrip(" :-|")
+    return clean
+
+
 def validate_thumb_text(text: str, fallback: str = "വലിയ മാറ്റം!") -> str:
-    """Enforce 2-4 high-impact bold words for YouTube thumbnails (never repeat full title; zero tofu)."""
+    """Enforce 2-4 crisp high-impact bold words for YouTube thumbnails:
+    - Strips trailing colons (:), extra punctuation, and redundant 'ഫോൺ' after model names
+    - Rejects broken/nonsensical Malayalam hallucinations (e.g. 'Gemini ക്യാട്ട')
+    - Enforces zero tofu/missing glyphs via Quality Gate.
+    """
     clean = _sanitize_overlay_text(text)
-    words = clean.split()
+    clean = _MODEL_FILLER_PHONE_RE.sub(r"\1", clean)
+    # Strip colons, pipes, dashes, quotes, brackets & stray commas (preserve thousands commas in ₹15,000!)
+    clean = re.sub(r"[:;|()\[\]\"'–—]|(?<!\d),|,(?!\d)", " ", clean)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    clean = re.sub(r"([!?])\1{2,}", r"\1", clean)
+
+    if _has_broken_malayalam(clean):
+        clean = fallback
+
+    words = [w.strip(":;,-") for w in clean.split() if w.strip(":;,-")]
     if len(words) > 4:
-        clean = " ".join(words[:4])
-    elif len(words) < 2:
+        words = words[:4]
+    if len(words) < 2:
+        clean = fallback
+    else:
+        clean = " ".join(words)
+    clean = re.sub(r"\s*[:;,\-–—]+\s*$", "", clean).strip()
+    if _has_broken_malayalam(clean) or len(clean.split()) < 2:
         clean = fallback
     qg.assert_no_missing_glyphs(clean, label="thumbnail overlay text")
     return clean
@@ -1031,33 +1262,41 @@ def draw_stroked_text(
 
 
 def render_ctr_thumbnail(
-    product_img_path: Path,
+    product_img_path: Path | None,
     thumb_text: str,
     badge: str,
     out_path: Path,
     *,
     accent_pill: str = "",
+    fallback_spec_title: str = "",
+    fallback_specs: list[str] | None = None,
     painter: TextPainter | None = None,
 ) -> Path:
     """Render a 1280x720 avatar-free high-CTR YouTube thumbnail:
     - Strictly NO AI avatar / presenter cutout anywhere on the thumbnail
-    - High-contrast dark studio backdrop + LARGE real news-relevant visual/product photo
+    - High-contrast dark studio backdrop + LARGE studio-framed real visual (or clean branded spec card if None)
     - Crisp red top-left badge (BREAKING / INDIA vs QATAR / LIVE)
     - 2-4 bold HarfBuzz Malayalam/English words (bright yellow #FFD700 + white, heavy dark stroke/shadow)
+    - Enlarged mobile-readable accent pill (e.g. India vs Qatar price comparison)
     - Bottom-right corner kept 100% clear for YouTube duration timestamp
     - Zero tofu/missing glyphs enforced via Quality Gate.
     """
-    src_path = Path(product_img_path)
-    if any(tok in src_path.name.lower() for tok in ("anchor_", "avatar", "presenter", "head.png")):
-        raise PipelineError(
-            f"Pre-publish quality gate failed: AI avatar/presenter image '{src_path.name}' is strictly forbidden on thumbnails"
-        )
+    src_path: Path | None = None
+    if product_img_path is not None:
+        cand = Path(product_img_path)
+        if any(tok in cand.name.lower() for tok in ("anchor_", "avatar", "presenter", "head.png")):
+            raise PipelineError(
+                f"Pre-publish quality gate failed: AI avatar/presenter image '{cand.name}' is strictly forbidden on thumbnails"
+            )
+        if cand.is_file():
+            src_path = cand
+
     tp = painter or TextPainter()
     w, h = 1280, 720
     clean_text = validate_thumb_text(thumb_text)
     clean_badge = _sanitize_overlay_text(badge or "BREAKING").upper()[:22]
     qg.assert_no_missing_glyphs(clean_badge, label="thumbnail badge")
-    clean_accent = _sanitize_overlay_text(accent_pill)[:24] if accent_pill else ""
+    clean_accent = _sanitize_overlay_text(accent_pill)[:34] if accent_pill else ""
     if clean_accent:
         qg.assert_no_missing_glyphs(clean_accent, label="thumbnail accent")
 
@@ -1071,24 +1310,43 @@ def render_ctr_thumbnail(
     arr[:, :, 2] = 24 + 48 * glow_l + 128 * glow_r
     canvas = Image.fromarray(arr.clip(0, 255).astype(np.uint8))
 
-    # 2. Large studio-framed real product visual floating seamlessly on the right half (NEVER cropped;
-    #    ambient halo + drop shadow; zero box seam; bottom-right timestamp corner kept clean dark!)
-    prod_zone = (640, 580)
-    studio_prod = compose_studio_product_card(
-        src_path, prod_zone,
-        pad_ratio=0.10, corner_radius=0, accent_rgb=(56, 189, 248), transparent_bg=True,
-    )
-    canvas = canvas.convert("RGBA")
-    canvas.alpha_composite(studio_prod, (w - prod_zone[0] - 26, 36))
-    canvas = canvas.convert("RGB")
+    # 2. Right half: studio-framed real product visual (NEVER cropped) OR clean branded spec card fallback!
+    #    Keep bottom-right corner (x > 980, y > 580) 100% clear dark for YouTube timestamp!
+    if src_path is not None:
+        prod_zone = (610, 530)
+        studio_prod = compose_studio_product_card(
+            src_path, prod_zone,
+            pad_ratio=0.10, corner_radius=0, accent_rgb=(56, 189, 248), transparent_bg=True,
+        )
+        canvas = canvas.convert("RGBA")
+        canvas.alpha_composite(studio_prod, (w - prod_zone[0] - 26, 36))
+        canvas = canvas.convert("RGB")
+    else:
+        # Clean branded spec/comparison card fallback (NEVER a wrong or watermarked photo!)
+        card_box = (660, 54, w - 42, 548)
+        draw_fb = ImageDraw.Draw(canvas)
+        draw_fb.rounded_rectangle(card_box, radius=26, fill=(11, 24, 52), outline=(56, 189, 248), width=4)
+        spec_heading = _sanitize_overlay_text(fallback_spec_title or clean_badge)[:32]
+        draw_shaped_text(canvas, tp, spec_heading, card_box[0] + 32, card_box[1] + 74, 34, (254, 240, 138),
+                         max_width=(card_box[2] - card_box[0]) - 64, label="fallback spec title")
+        draw_fb.line([(card_box[0] + 32, card_box[1] + 98), (card_box[2] - 32, card_box[1] + 98)],
+                     fill=(30, 58, 102), width=2)
+        bullets = [_sanitize_overlay_text(b) for b in (fallback_specs or []) if _sanitize_overlay_text(b)][:3]
+        if not bullets:
+            bullets = [clean_accent or "VERIFIED TECH ANALYSIS", "OFFICIAL SPECS & PRICE CHECK", "MALAYALAM NEWSROOM"]
+        by = card_box[1] + 132
+        for b in bullets:
+            draw_fb.ellipse((card_box[0] + 34, by + 10, card_box[0] + 48, by + 24), fill=(56, 189, 248))
+            by = int(draw_wrapped_text(canvas, tp, b, card_box[0] + 64, by, (card_box[2] - card_box[0]) - 96,
+                                       28, (241, 245, 249), max_lines=2, line_gap=8, label="fallback spec")) + 16
 
     # Extra subtle left-side dark scrim so bold yellow/white text has maximum contrast on mobile feeds
     scrim_arr = np.zeros((h, w, 4), np.uint8)
-    fade_x = np.clip(1.0 - np.linspace(0.0, 1.0, 740), 0.0, 1.0) ** 1.3
-    scrim_arr[:, :740, 0] = 4
-    scrim_arr[:, :740, 1] = 9
-    scrim_arr[:, :740, 2] = 22
-    scrim_arr[:, :740, 3] = (fade_x * 225).astype(np.uint8)[None, :]
+    fade_x = np.clip(1.0 - np.linspace(0.0, 1.0, 700), 0.0, 1.0) ** 1.35
+    scrim_arr[:, :700, 0] = 4
+    scrim_arr[:, :700, 1] = 9
+    scrim_arr[:, :700, 2] = 22
+    scrim_arr[:, :700, 3] = (fade_x * 225).astype(np.uint8)[None, :]
     canvas = Image.alpha_composite(canvas.convert("RGBA"), Image.fromarray(scrim_arr)).convert("RGB")
     draw = ImageDraw.Draw(canvas)
 
@@ -1110,8 +1368,8 @@ def render_ctr_thumbnail(
     else:
         lines = [" ".join(words[:2]), " ".join(words[2:])]
 
-    max_text_w = 640
-    y_cursor = 260 if len(lines) == 2 else 340
+    max_text_w = 620
+    y_cursor = 250 if len(lines) == 2 else 325
     colors = [(255, 215, 0), (255, 255, 255)]  # Bright Yellow (#FFD700) + Crisp White
     for idx, line in enumerate(lines):
         used_sz, _ = draw_stroked_text(
@@ -1119,16 +1377,17 @@ def render_ctr_thumbnail(
             colors[idx % len(colors)], stroke_px=8, max_width=max_text_w, min_size=52,
             label=f"thumbnail line {idx + 1}",
         )
-        y_cursor += int(used_sz * 1.24) + 18
+        y_cursor += int(used_sz * 1.24) + 16
 
-    # Optional crisp sub-accent pill below bold text (kept strictly on left half, well clear of bottom-right!)
+    # Enlarged mobile-readable accent pill (e.g. India vs Qatar price comparison) strictly on left half
     if clean_accent:
-        pill_y = min(538, y_cursor - 20)
-        aw = min(560, int(tp.width(clean_accent, 28)) + 48)
-        draw.rounded_rectangle((48, pill_y, 48 + aw, pill_y + 52), radius=12,
-                               fill=(14, 116, 144), outline=(125, 211, 252), width=2)
-        draw_shaped_text(canvas, tp, clean_accent, 48 + aw / 2, pill_y + 36, 28, (255, 255, 255),
-                         max_width=aw - 24, align="center", label="thumbnail accent")
+        pill_h = 68
+        pill_y = min(h - 166, max(y_cursor - 12, 498))
+        aw = max(360, min(620, int(tp.width(clean_accent, 36)) + 56))
+        draw.rounded_rectangle((48, pill_y, 48 + aw, pill_y + pill_h), radius=16,
+                               fill=(11, 78, 114), outline=(125, 211, 252), width=3)
+        draw_shaped_text(canvas, tp, clean_accent, 48 + aw / 2, pill_y + 47, 36, (254, 240, 138),
+                         max_width=aw - 28, min_size=24, align="center", label="thumbnail accent")
 
     # 5. @technewtrendml brand mark strictly at bottom-left (bottom-right corner 100% CLEAR for YouTube timestamp!)
     draw.rounded_rectangle((48, h - 78, 314, h - 28), radius=25,

@@ -131,11 +131,15 @@ KEEP THEM WATCHING
   "സ്വാഗതം" between segments, stories, or sentences. Keep transitions crisp, natural, and journalistic.
 - ZERO THIRD-PARTY RULE: NEVER mention third-party YouTube channels or creators (such as
   NASASpaceflight, NSF, LabPadre, Everyday Astronaut) anywhere in scripts, titles, or descriptions.
-- HIGH-CTR TITLE & THUMBNAIL RULES:
+- HIGH-CTR SINGLE-TOPIC TITLE & THUMBNAIL RULES:
   - Strictly NEVER use generic titles like "Daily Tech News", "Tech Update", "2-Minute Bulletin",
     "News Bulletin", or leading dates ("Dec 22", "2026-12-22").
-  - First 50 characters MUST carry the single biggest breaking story hook in a curiosity-driven,
-    factual, non-clickbait way so mobile viewers see the core headline immediately.
+  - Focus EVERY title on ONE clear main hook (55–65 chars max) instead of cramming two unrelated
+    stories into a single headline (e.g., "iPhone 17 Air: ഖത്തറിൽ ₹15,000 ലാഭം!"). Put price,
+    number, or a crisp question upfront in the first 50 characters.
+  - NEVER end titles or thumbnail hooks with a trailing colon (:), NEVER add redundant "ഫോൺ" right
+    after a smartphone model name (write "iPhone 16", not "iPhone 16 ഫോൺ"), and NEVER output
+    broken/nonsensical Malayalam words.
   - Naturally balance searchable English tech keywords (OpenAI, SpaceX Starship, AI Agent, iPhone)
     with sharp, natural Malayalam phrasing. Never promise anything not delivered in the video.
 

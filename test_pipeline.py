@@ -2180,6 +2180,75 @@ class Pronunciation(unittest.TestCase):
         self.assertEqual(rr_card.size, (640, 480))
         self.assertEqual(rr_card.mode, "RGB")
 
+    def test_channel_quality_overhaul_guards(self):
+        import numpy as np
+        import product_visuals as pv
+        import upload_youtube as yt
+        from PIL import Image, ImageDraw
+
+        # 1. GSMArena, social UI, keyboard, castle, popup, webpage strictly blocked
+        for bad_url, bad_meta in (
+            ("https://fdn2.gsmarena.com/vv/pics/samsung/s24.jpg", "gsmarena review"),
+            ("https://cdn.example.com/gsm-logo-phone.jpg", "gsm watermark"),
+            ("https://cdninstagram.com/v/iphone16.jpg", "instagram post"),
+            ("https://scontent.fbcdn.net/v/s24.jpg", "facebook feed"),
+            ("https://example.com/mechanical-keyboard.jpg", "keyboard setup"),
+            ("https://example.com/fantasy-castle-phone.jpg", "castle fantasy"),
+            ("https://example.com/site-popup-ui.jpg", "webpage popup screenshot"),
+        ):
+            self.assertFalse(pv.candidate_matches_category(bad_url, bad_meta, "phone"), bad_url)
+
+        # 2. Exact model-level matching rejects brand-only generic 'Samsung' photo
+        self.assertFalse(
+            pv.candidate_matches_model("https://images.samsung.com/generic-brand.jpg", "samsung device",
+                                       "Samsung Galaxy S24 Ultra", "phone")
+        )
+        self.assertTrue(
+            pv.candidate_matches_model("https://images.samsung.com/galaxy-s24-ultra-titanium.png", "s24 ultra official",
+                                       "Samsung Galaxy S24 Ultra", "phone")
+        )
+
+        # 3. Bottom-right watermark detector catches corner text stamp over uniform background
+        wm = Image.new("RGB", (640, 400), (245, 245, 245))
+        d = ImageDraw.Draw(wm)
+        for x in range(440, 625, 6):
+            d.line([(x, 345), (x, 390)], fill=(15, 15, 15), width=2)
+        self.assertTrue(pv._has_corner_watermark(wm))
+
+        # 4. Dark hardware brightness boost lifts dim hardware foreground
+        dark_hw = Image.new("RGBA", (200, 200), (40, 44, 52, 255))
+        lifted = pv._enhance_dark_hardware(dark_hw)
+        self.assertGreater(float(np.asarray(lifted)[..., :3].mean()), float(np.asarray(dark_hw)[..., :3].mean()))
+
+        # 5. Clean thumbnail text: strips trailing ':', redundant 'ഫോൺ', and catches broken 'Gemini ക്യാട്ട'
+        self.assertEqual(pv.validate_thumb_text("iPhone 16 ഫോൺ:"), "iPhone 16")
+        self.assertEqual(pv.validate_thumb_text("iPhone 16 Pro ഫോൺ: ₹15,000!"), "iPhone 16 Pro ₹15,000!")
+        self.assertEqual(pv.validate_thumb_text("₹22,000 ലാഭം!:"), "₹22,000 ലാഭം!")
+        self.assertEqual(pv.validate_thumb_text("Gemini ക്യാട്ട"), "വലിയ മാറ്റം!")
+
+        # 6. Single-topic hook-first title sanitization (strips trailing ':', redundant 'ഫോൺ', trims 2nd unrelated story)
+        cleaned_single = pv.sanitize_hook_title(
+            "iPhone 17 Air ഫോൺ: ഖത്തറിൽ ₹15,000 ലാഭം! | SpaceX Starship Launch News:"
+        )
+        self.assertEqual(cleaned_single, "iPhone 17 Air: ഖത്തറിൽ ₹15,000 ലാഭം!")
+        self.assertLessEqual(len(cleaned_single), 65)
+        self.assertFalse(cleaned_single.endswith(":"))
+        self.assertEqual(yt._clean_upload_title("iPhone 17 Air ഫോൺ: ഖത്തറിൽ ₹15,000 ലാഭം!:", short=True),
+                         "iPhone 17 Air: ഖത്തറിൽ ₹15,000 ലാഭം! #Shorts")
+
+        # 7. Spec-card fallback thumbnail renders cleanly when product_img_path=None (avatar-free, enlarged pill)
+        with tempfile.TemporaryDirectory() as folder:
+            out_thumb = Path(folder, "spec_fallback_thumb.jpg")
+            pv.render_ctr_thumbnail(
+                None, "₹15,000 ലാഭം!", "INDIA vs QATAR", out_thumb,
+                accent_pill="₹1,19,900 vs QAR 4,199",
+                fallback_spec_title="iPhone 17 Air",
+                fallback_specs=["Ultra-Thin 5.5mm Titanium Body", "A19 Chip + 120Hz OLED"],
+            )
+            self.assertTrue(out_thumb.is_file())
+            with Image.open(out_thumb) as im:
+                self.assertEqual(im.size, (1280, 720))
+
 
 if __name__ == "__main__":
     unittest.main()

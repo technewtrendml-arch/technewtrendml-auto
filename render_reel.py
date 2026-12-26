@@ -570,14 +570,14 @@ def _cutaway_bands(painter: TextPainter, text: str, source: str) -> list[tuple]:
 
 
 def render_thumbnail(script: dict, clips: list[list[dict]]) -> Path:
-    """Avatar-free 1280x720 high-CTR thumbnail: real news/product visual + 2-4 bold words + red badge."""
+    """Avatar-free 1280x720 high-CTR thumbnail: exact model/story visual (or clean spec card) + 2-4 bold words."""
     import product_visuals as pv
 
     painter = TextPainter()
     section = next(s for s in script["yt_script"]["sections"] if s["story"] is not None)
     story = script["stories"][section["story"]]
     clip = clips[section["story"]][0]["path"]
-    shot = WORK_DIR / "thumbnail_shot.png"
+    shot: Path | None = WORK_DIR / "thumbnail_shot.png"
     if is_brand(clip):
         topic_text = f"{story.get('subject', '')} {story.get('title', '')} {story.get('category', '')}"
         cat = pv.detect_device_category(topic_text)
@@ -585,12 +585,18 @@ def render_thumbnail(script: dict, clips: list[list[dict]]) -> Path:
             [story.get("subject") or story.get("title") or "modern technology gadget"],
             WORK_DIR / "thumb_images", max_images=1, category=cat,
         )
-        shot = fetched[0] if fetched else BRAND_BACKGROUND
+        # Never show a wrong/generic fallback photo: fall back cleanly to branded spec card (None)
+        shot = fetched[0] if fetched else None
     else:
         run_ffmpeg("-ss", f"{_clip_seconds(clip) / 2:.2f}", "-i", clip, "-frames:v", 1, shot)
-    thumb_words = " ".join(str(section.get("headline") or story.get("title") or "വലിയ വാർത്ത!").split()[:4])
+    raw_hook = str(section.get("headline") or story.get("title") or "വലിയ വാർത്ത!")
+    thumb_words = pv.validate_thumb_text(raw_hook, fallback="വലിയ വാർത്ത!")
     badge = "BREAKING" if script.get("breaking") else "TECH NEWS"
-    return pv.render_ctr_thumbnail(shot, thumb_words, badge, THUMBNAIL_FILE, painter=painter)
+    return pv.render_ctr_thumbnail(
+        shot, thumb_words, badge, THUMBNAIL_FILE,
+        fallback_spec_title=str(story.get("subject") or story.get("title") or "TECH NEWS")[:32],
+        painter=painter,
+    )
 
 
 def render_bulletin(script: dict, parts: list[dict], clips: list[list[dict]]) -> tuple[Path, list[float]]:

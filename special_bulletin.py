@@ -58,7 +58,7 @@ def validate_special_script(data: dict) -> dict:
     if isinstance(data.get("stories"), list) and len(data["stories"]) > 1:
         raise PipelineError("Breaking Special Bulletin must cover strictly ONE major story per video")
 
-    title = _check_title(str(data.get("title") or ""))
+    title = pv.sanitize_hook_title(_check_title(str(data.get("title") or "")), max_core=65)
     if GENERIC_TITLE_RE.search(title):
         raise PipelineError("Special Bulletin title uses a forbidden generic label or leading date")
 
@@ -180,10 +180,10 @@ class SpecialStage:
                                    fill=(12, 26, 52, 255), outline=(56, 189, 248, 235), width=2)
             pv.draw_shaped_text(img, self.painter, handle, (hx0 + w - 48) / 2, 56, 26, (224, 242, 254),
                                 max_width=hw + 20, align="center", label="handle")
-            # Headline sits cleanly between SPECIAL REPORT pill and @technewtrendml pill with HarfBuzz Malayalam shaping!
+            # Headline sits cleanly between SPECIAL REPORT pill and @technewtrendml pill with zero truncation!
             avail_w = max(400, hx0 - 368)
             pv.draw_shaped_text(img, self.painter, self.headline, 348, 58, 32, (248, 250, 252),
-                                max_width=avail_w, min_size=20, label="top headline")
+                                max_width=avail_w, min_size=18, label="top headline")
         else:
             pill_w = 360
             px0 = (w - pill_w) // 2
@@ -191,7 +191,7 @@ class SpecialStage:
             pv.draw_shaped_text(img, self.painter, "SPECIAL REPORT", w / 2, 55, 26, (255, 255, 255),
                                 max_width=320, align="center", label="top badge")
             pv.draw_shaped_text(img, self.painter, self.headline, w / 2, 134, 36, (248, 250, 252),
-                                max_width=w - 80, min_size=22, align="center", label="top headline")
+                                max_width=w - 80, min_size=18, align="center", label="top headline")
         return img
 
     def _build_bottom_bar(self) -> Image.Image:
@@ -300,26 +300,30 @@ def render_special_bulletin(script_path: Path, fmt: str = "wide", broll_path: st
     out_name = f"special_bulletin_{fmt}.mp4"
     out_file = OUTPUT_DIR / out_name
 
-    # Fetch real product/topic photo for high-CTR 1280x720 thumbnail (with offline demo fallback on dry-run)
+    # Fetch verified studio visual for avatar-free 1280x720 thumbnail (falls back cleanly to spec card if None!)
     thumb_file = SPECIAL_WORK / f"special_bulletin_{fmt}_thumbnail.jpg"
     prod_imgs = pv.fetch_product_images(script.get("broll_queries") or [script["title"]], SPECIAL_WORK / "images", max_images=2)
     thumb_src = prod_imgs[0] if prod_imgs else None
-    if thumb_src is None:
-        broll_files = _select_broll_files(broll_path)
-        preview_bg = SPECIAL_WORK / "dryrun_bg.jpg"
-        run_ffmpeg("-ss", "1", "-i", broll_files[0], "-vframes", "1", preview_bg)
-        thumb_src = preview_bg
     pv.render_ctr_thumbnail(
         thumb_src,
         script["thumbnail_text"],
         script["thumbnail_badge"],
         thumb_file,
+        fallback_spec_title=script["headline"],
         painter=stage.painter,
     )
 
     if dry_run:
         # Render verification preview PNGs for BOTH Sponsorship ticker and active Deal ticker.
-        bg = np.array(Image.open(thumb_src).convert("RGB").resize(stage.size, Image.Resampling.LANCZOS), np.uint8)
+        if thumb_src is not None:
+            bg_img = pv.compose_studio_product_card(thumb_src, stage.size, pad_ratio=0.11, corner_radius=0).convert("RGB")
+        else:
+            bg_img = pv.build_showcase_slide(
+                None, {"product_name": script["headline"], "badge": script["thumbnail_badge"],
+                       "highlights": [script["title"]]},
+                stage.size, top_h=stage.top_h, bottom_h=stage.bottom_h, fmt=fmt, painter=stage.painter,
+            )
+        bg = np.array(bg_img, np.uint8)
         sponsor_png = SPECIAL_WORK / f"special_preview_{fmt}_sponsor.png"
         Image.fromarray(stage.draw(bg, mouth_level=LEVELS // 2, frame_number=25, force_ticker_mode="sponsor")).save(sponsor_png)
         previews = [str(sponsor_png)]

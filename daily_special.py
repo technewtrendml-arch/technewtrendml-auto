@@ -148,9 +148,9 @@ Write today's Daily Special episode: "{show_name}" ({day_key}).
 Editorial focus: {focus}
 
 STRICT RULES:
-1. High-CTR Malayalam Hook-First Title: 55-65 chars MAX before channel tag. Put a sharp question, number, or price contrast UPFRONT combining Malayalam hook + searchable English keywords (e.g., "₹22,000 ലാഭം?! iPhone 16 Pro: India vs Qatar എവിടെ വാങ്ങാം?"). NO boring generic labels ("Daily Tech News", "Tech Update", "2-Minute Bulletin", leading dates).
+1. High-CTR Single-Topic Malayalam Hook-First Title: 55-65 chars MAX before channel tag. Focus on ONE clear main hook (e.g., "iPhone 17 Air: ഖത്തറിൽ ₹15,000 ലാഭം!" or "₹22,000 ലാഭം?! iPhone 16 Pro India vs Qatar!"). NEVER stuff two unrelated stories into one title, NEVER end with a trailing colon (:), NEVER put redundant "ഫോൺ" right after a model name, and NEVER use generic labels ("Daily Tech News", "Tech Update", "2-Minute Bulletin", leading dates).
 2. Thumbnail Hook (2-4 Bold Words ONLY):
-   - thumbnail_text: strictly 2-4 high-impact bold words (e.g., "₹22,000 ലാഭം!", "വാങ്ങണോ? ഒഴിവാക്കണോ?", "സൂക്ഷിക്കുക തട്ടിപ്പ്!"). NEVER repeat the full title!
+   - thumbnail_text: strictly 2-4 crisp, natural Malayalam/English bold words (e.g., "₹22,000 ലാഭം!", "വാങ്ങണോ? ഒഴിവാക്കണോ?", "സൂക്ഷിക്കുക തട്ടിപ്പ്!"). NEVER repeat the full title, NEVER leave trailing colons (:), NEVER write redundant "ഫോൺ" after a model name, and NEVER invent broken/nonsensical Malayalam words!
    - thumbnail_badge: crisp 1-3 word uppercase badge (e.g., "INDIA vs QATAR", "PHONE BATTLE", "SCAM ALERT", "BUY OR SKIP", "BREAKING").
 3. High-Energy Hook First (NO Opening Disclaimer!): Segment 0 MUST jump straight into a sharp, high-energy hook or surprising fact/price gap in the very first sentence. NEVER open with a disclaimer, "prices may vary", "independent review", or stiff intro templates ("ഇന്നത്തെ എപ്പിസോഡ് ആരംഭിക്കുന്നു").
 4. Dynamic, Non-Boring Malayalam Flow: Write crisp, conversational, punchy, fast-paced Malayalam — zero robotic filler sentences or stiff templates. Format numbers as DIGITS (e.g. 299, 1999, 5000, 120, 2026 — NOT Malayalam number words). Avoid long English sentences inside tts_text.
@@ -322,7 +322,7 @@ def _min_spoken_chars(day_key: str) -> int:
 def validate_daily_script(data: dict, day_key: str, *, enforce_length: bool = False) -> dict:
     if day_key not in WEEKLY_PROGRAM:
         raise PipelineError(f"Unknown daily special key: {day_key}")
-    title = _check_title(str(data.get("title") or ""))
+    title = pv.sanitize_hook_title(_check_title(str(data.get("title") or "")), max_core=65)
     if GENERIC_TITLE_RE.search(title):
         raise PipelineError("Daily Special title uses a forbidden generic label or leading date")
     segments = data.get("segments") or []
@@ -470,21 +470,17 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
         segment_visuals.append((img_path, cat))
 
     matched_images = [p for p, _ in segment_visuals if p is not None]
-    if not matched_images and dry_run:
-        # Offline sandbox dry-run fallback: crisp hardware render (never blank brand_clip)
-        demo_img = pv.make_demo_product_image(
-            img_dir / f"demo_{day_key}.jpg",
-            script["segments"][0].get("product_name") or script["headline"],
-        )
-        segment_visuals[0] = (demo_img, segment_visuals[0][1])
-        matched_images = [demo_img]
-    # Hard Quality Gate: abort if zero real high-res product images were matched for the episode
-    qg.assert_real_product_visuals(matched_images)
+    if matched_images:
+        # Validate every matched high-res product photo (reject blank/corrupt files)
+        qg.assert_real_product_visuals(matched_images)
+    else:
+        print("  Zero verified watermark-free photos matched — falling back cleanly to branded spec/comparison cards")
 
-    # Render high-CTR 1280x720 YouTube thumbnail using the lead segment's matched photo (or first matched)
+    # Render avatar-free high-CTR 1280x720 YouTube thumbnail using lead segment's verified photo
+    # (or clean branded spec/comparison card if None — NEVER a wrong/watermarked photo!)
     thumb_file = DAILY_WORK / f"daily_{day_key}_thumbnail.jpg"
     first_seg = script["segments"][0]
-    thumb_src = segment_visuals[0][0] or matched_images[0]
+    thumb_src = segment_visuals[0][0] or (matched_images[0] if matched_images else None)
     accent_pill = " vs ".join(x for x in (first_seg.get("india_price", ""), first_seg.get("gulf_price", "").split("(")[0].strip()) if x)
     pv.render_ctr_thumbnail(
         thumb_src,
@@ -492,6 +488,8 @@ def run_daily_special(day_arg: str = "auto", dry_run: bool = False, upload: bool
         script["thumbnail_badge"],
         thumb_file,
         accent_pill=accent_pill,
+        fallback_spec_title=first_seg.get("product_name") or script["headline"],
+        fallback_specs=first_seg.get("highlights") or [],
         painter=stage.painter,
     )
 

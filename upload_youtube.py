@@ -88,16 +88,28 @@ def shown_stories(script: dict, key: str) -> list[dict]:
     return [script["stories"][number] for number in numbers if number is not None]
 
 
+def _clean_upload_title(title: str, short: bool = False) -> str:
+    """Apply final single-topic hook sanitization before YouTube upload (no trailing :, <= 65 core chars)."""
+    import product_visuals as pv
+
+    raw = re.sub(r"[<>]", "", str(title or "")).strip()
+    core = pv.sanitize_hook_title(raw, max_core=65)
+    if short:
+        return f"{core} #Shorts"[:100].strip()
+    return core[:100].strip()
+
+
 def build_details(script: dict, short: bool = False) -> dict:
     """Title, description, tags and settings of the video."""
     if short:
         reel, stories = script["ig_script"], shown_stories(script, "ig_script")
-        bulletin = {"title": f"{reel['title'][:90]} #Shorts", "description": reel["caption"],
+        bulletin = {"title": _clean_upload_title(reel["title"], short=True), "description": reel["caption"],
                     "tags": [tag.lstrip("#") for tag in reel["hashtags"].split()],
                     "credits": reel.get("credits", [])}
         hashtags = " ".join(dict.fromkeys(["#Shorts", *reel["hashtags"].split()]))
     else:
         bulletin, stories, hashtags = script["yt_script"], script["stories"], HASHTAGS
+        bulletin = {**bulletin, "title": _clean_upload_title(bulletin["title"], short=False)}
     sources = [source for story in stories for source in (story, *story.get("more_sources", []))]
     credits = list(dict.fromkeys(bulletin.get("credits", [])))
     blocks = [bulletin["description"],
@@ -300,9 +312,7 @@ def upload_file(video_path: Path, title: str, description: str,
     privacy = setting("YOUTUBE_PRIVACY", False) or "public"
     if privacy not in ("private", "unlisted", "public"):
         raise PipelineError("YOUTUBE_PRIVACY must be private, unlisted or public")
-    clean_title = re.sub(r"[<>]", "", str(title or "")).strip()
-    if short and "#shorts" not in clean_title.lower():
-        clean_title = f"{clean_title[:90]} #Shorts"
+    clean_title = _clean_upload_title(str(title or ""), short=short)
     hashtags = f"#Shorts {HASHTAGS}" if short else HASHTAGS
     body = re.sub(r"[<>]", "", str(description or "")).strip()
     if "made with AI" not in body:

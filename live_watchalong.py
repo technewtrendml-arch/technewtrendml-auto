@@ -653,26 +653,26 @@ def groq_comment(wav_bytes: bytes, prompt: str) -> str | None:
 
 
 def seo_live_title(title: str, topic: str = "SPACE") -> str:
-    """Format a high-CTR YouTube live title (hook-first 55-65 chars before @technewtrendml tag, <= 100 chars)."""
+    """Format a clean single-topic high-CTR YouTube live title (55-65 chars before @technewtrendml, <= 100 chars)."""
+    import product_visuals as pv
+
     raw = re.sub(r"\s+", " ", str(title or "")).strip(" -|:")
     if not raw:
         raw = f"{topic} Live Event"
     # Support Malayalam hook-first live titles cleanly while keeping English SEO compatibility
     if re.search(r"[\u0d00-\u0d7f]", raw):
-        if "@technewtrendml" in raw.lower():
-            return raw[:100].rstrip(" -|")
-        core = raw[:65].rstrip(" -|")
+        core = pv.sanitize_hook_title(raw, max_core=65)
         suffix = " | @technewtrendml"
         return f"{core}{suffix}" if len(core) + len(suffix) <= 100 else core
     clean = studio.english_only(raw, f"{topic} Live Event") or f"{topic} Live Event"
     if "|" in clean and re.search(r"\bmalayalam\b", clean, re.I):
-        return clean[:100].rstrip(" -|")
+        return re.sub(r"\s*[:|\-]+\s*$", "", clean[:100]).strip()
     base = re.sub(r"\s+\blive\b$", "", clean, flags=re.I).strip(" -|:")
     suffix = " Live | Malayalam Commentary | @technewtrendml"
     if len(base) + len(suffix) <= 100:
         return f"{base}{suffix}"
     short_suffix = " Live | Malayalam Commentary"
-    return f"{base[:100 - len(short_suffix)].rstrip(' -|')}{short_suffix}"
+    return f"{base[:100 - len(short_suffix)].rstrip(' -|:')}{short_suffix}"
 
 
 def render_live_thumbnail(frame_or_img: Path | np.ndarray, thumb_text: str,
