@@ -1060,5 +1060,41 @@
     "platform": "youtube_short",
     "media_id": "YnWeTEseiDs",
     "posted_at": "2026-12-26T16:05:04+00:00"
+  },
+  {
+    "url": "9to5mac.com/2026/12/26/upgrade-to-apple-watch-series-12-or-ultra-4-heres-how-to-get-the-most-out-of-it",
+    "title": "Upgrade to Apple Watch Series 12 or Ultra 4? Here’s how to get the most out of it",
+    "normalized_title": "12 4 apple get here most out s series ultra upgrade watch",
+    "source": "9to5Mac",
+    "platform": "youtube",
+    "media_id": "vVUz_gtu--4",
+    "posted_at": "2026-12-27T01:47:11+00:00"
+  },
+  {
+    "url": "carscoops.com/2351694/2027-nissan-leaf-higher-price-lower-range",
+    "title": "Nissan Just Killed Its Cheapest And Longest-Range Leaf",
+    "normalized_title": "cheapest just killed leaf longest nissan range",
+    "source": "Carscoops",
+    "platform": "youtube",
+    "media_id": "vVUz_gtu--4",
+    "posted_at": "2026-12-27T01:47:11+00:00"
+  },
+  {
+    "url": "engadget.com/2352876/handheld-gaming-pc-most-powerful-2026",
+    "title": "What is the most powerful handheld PC in 2026?",
+    "normalized_title": "2026 handheld most pc powerful what",
+    "source": "Engadget",
+    "platform": "youtube",
+    "media_id": "vVUz_gtu--4",
+    "posted_at": "2026-12-27T01:47:11+00:00"
+  },
+  {
+    "url": "bleepingcomputer.com/news/security/coinbase-confirms-christmas-day-exploit-after-80-million-in-crypto-withdrawals",
+    "title": "Coinbase confirms Christmas Day exploit after $80 million in crypto withdrawals",
+    "normalized_title": "80 after christmas coinbase confirms crypto day exploit million withdrawals",
+    "source": "BleepingComputer",
+    "platform": "youtube",
+    "media_id": "vVUz_gtu--4",
+    "posted_at": "2026-12-27T01:47:11+00:00"
   }
 ]
