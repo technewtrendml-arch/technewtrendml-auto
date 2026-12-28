@@ -1177,5 +1177,32 @@
     "platform": "youtube_short",
     "media_id": "diRgRV5V2xM",
     "posted_at": "2026-12-27T16:15:20+00:00"
+  },
+  {
+    "url": "9to5google.com/2026/12/27/gemini-neon-carbon-safeguards",
+    "title": "Google adding ‘cryptanalysis safeguards’ to Gemini Neon and Carbon",
+    "normalized_title": "adding carbon cryptanalysis gemini google neon safeguards",
+    "source": "9to5Google",
+    "platform": "youtube",
+    "media_id": "Pa12Txz7GMQ",
+    "posted_at": "2026-12-28T02:28:20+00:00"
+  },
+  {
+    "url": "electrek.co/2026/12/27/byd-is-bringing-1500-kw-flash-charging-to-chinas-coldest-highways",
+    "title": "BYD is bringing 1,500 kW flash charging to China’s coldest highways",
+    "normalized_title": "1 500 bringing byd charging china coldest flash highways kw s",
+    "source": "Electrek",
+    "platform": "youtube",
+    "media_id": "Pa12Txz7GMQ",
+    "posted_at": "2026-12-28T02:28:20+00:00"
+  },
+  {
+    "url": "techcrunch.com/2026/12/27/trump-warns-republicans-that-chip-export-bill-would-make-attack-on-taiwan-inevitable",
+    "title": "Trump warns Republicans that chip export bill would make attack on Taiwan ‘inevitable’",
+    "normalized_title": "attack bill chip export inevitable make republicans taiwan trump warns would",
+    "source": "TechCrunch",
+    "platform": "youtube",
+    "media_id": "Pa12Txz7GMQ",
+    "posted_at": "2026-12-28T02:28:20+00:00"
   }
 ]
