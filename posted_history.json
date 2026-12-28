@@ -1231,5 +1231,41 @@
     "platform": "youtube_short",
     "media_id": "6SNrPmxGCAQ",
     "posted_at": "2026-12-28T05:47:52+00:00"
+  },
+  {
+    "url": "insideevs.com/news/820164/byd-assisted-driving-free-china",
+    "title": "BYD Is Giving 3 Million Drivers Its Answer To Tesla FSD For Free",
+    "normalized_title": "3 answer byd drivers free fsd giving million tesla",
+    "source": "InsideEVs",
+    "platform": "youtube",
+    "media_id": "lm2Vi0HlGPg",
+    "posted_at": "2026-12-28T12:09:10+00:00"
+  },
+  {
+    "url": "androidauthority.com/nothing-phone-4c-launch-3750026",
+    "title": "Nothing Phone 4c launches with a simpler design, 4GB of RAM, and a ~$258 price tag",
+    "normalized_title": "258 4c 4gb design launches nothing phone price ram simpler tag",
+    "source": "Android Authority",
+    "platform": "youtube",
+    "media_id": "lm2Vi0HlGPg",
+    "posted_at": "2026-12-28T12:09:10+00:00"
+  },
+  {
+    "url": "space.com/space-exploration/artemis/nasa-is-rolling-out-short-stack-artemis-iii-sls-rocket-to-launch-pad-today-watch-it-live",
+    "title": "NASA is rolling out 'short stack' Artemis III SLS rocket to launch pad today. Watch it live",
+    "normalized_title": "artemis iii launch live nasa out pad rocket rolling short sls stack today watch",
+    "source": "Space.com",
+    "platform": "youtube",
+    "media_id": "lm2Vi0HlGPg",
+    "posted_at": "2026-12-28T12:09:10+00:00"
+  },
+  {
+    "url": "securityweek.com/uk-telecommunications-company-vodafone-says-digital-business-hit-by-a-cyberattack",
+    "title": "UK Telecommunications Company Vodafone Says Digital Business Hit by a Cyberattack",
+    "normalized_title": "business company cyberattack digital hit says telecommunications uk vodafone",
+    "source": "SecurityWeek",
+    "platform": "youtube",
+    "media_id": "lm2Vi0HlGPg",
+    "posted_at": "2026-12-28T12:09:10+00:00"
   }
 ]
