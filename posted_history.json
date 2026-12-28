@@ -1222,5 +1222,14 @@
     "platform": "youtube_short",
     "media_id": "rI2dsEO5jbY",
     "posted_at": "2026-12-28T03:34:26+00:00"
+  },
+  {
+    "url": "thehackernews.com/2026/12/intruder-breached-mistral-ais-vibe.html",
+    "title": "Intruder Breached Mistral AI's Vibe Sandboxes, Exposure of Customer Code and Secrets Unresolved",
+    "normalized_title": "ai breached code customer exposure intruder mistral s sandboxes secrets unresolved vibe",
+    "source": "The Hacker News",
+    "platform": "youtube_short",
+    "media_id": "6SNrPmxGCAQ",
+    "posted_at": "2026-12-28T05:47:52+00:00"
   }
 ]
