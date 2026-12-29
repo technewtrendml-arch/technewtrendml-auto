@@ -1411,5 +1411,14 @@
     "platform": "youtube_short",
     "media_id": "0dWzhYXkPQk",
     "posted_at": "2026-12-29T16:33:05+00:00"
+  },
+  {
+    "url": "thehackernews.com/2026/12/google-confirms-hackers-stole-gemini-4.html",
+    "title": "Google Confirms Hackers Stole Gemini 4 AI Model Code in Christmas Cyberattack",
+    "normalized_title": "4 ai christmas code confirms cyberattack gemini google hackers model stole",
+    "source": "The Hacker News",
+    "platform": "youtube",
+    "media_id": "GUmdRxfL9a8",
+    "posted_at": "2026-12-29T17:50:45+00:00"
   }
 ]
