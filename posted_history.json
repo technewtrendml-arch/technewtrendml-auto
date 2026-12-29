@@ -1348,5 +1348,50 @@
     "platform": "youtube_short",
     "media_id": "DW87-H35NwE",
     "posted_at": "2026-12-29T06:12:27+00:00"
+  },
+  {
+    "url": "motor1.com/news/820310/suzuki-hayabusa-concept-history",
+    "title": "Meet The Suzuki Hayabusa Prototype, A 1,200-Pound Gullwing Sports Car",
+    "normalized_title": "1 200 car gullwing hayabusa meet pound prototype sports suzuki",
+    "source": "Motor1",
+    "platform": "youtube",
+    "media_id": "SRUXFi3aqtY",
+    "posted_at": "2026-12-29T12:09:55+00:00"
+  },
+  {
+    "url": "gsmarena.com/honor_x6f_launches_with_a_screen_on_the_back_and_a_7000_mah_battery-news-76094.php",
+    "title": "Honor X6f launches with a screen on the back and a 7,000 mAh battery",
+    "normalized_title": "000 7 back battery honor launches mah screen x6f",
+    "source": "GSMArena",
+    "platform": "youtube",
+    "media_id": "SRUXFi3aqtY",
+    "posted_at": "2026-12-29T12:09:55+00:00"
+  },
+  {
+    "url": "bleepingcomputer.com/news/microsoft/microsoft-defender-fails-to-block-malicious-sites-on-iphones",
+    "title": "Microsoft Defender fails to block malicious sites on iPhones",
+    "normalized_title": "block defender fails iphones malicious microsoft sites",
+    "source": "BleepingComputer",
+    "platform": "youtube",
+    "media_id": "SRUXFi3aqtY",
+    "posted_at": "2026-12-29T12:09:55+00:00"
+  },
+  {
+    "url": "engadget.com/2358596/google-finally-pledges-to-stop-gemini-breaking-widely-used-cryptography",
+    "title": "Google finally pledges to stop Gemini breaking widely used cryptography",
+    "normalized_title": "breaking cryptography finally gemini google pledges stop used widely",
+    "source": "Engadget",
+    "platform": "youtube",
+    "media_id": "SRUXFi3aqtY",
+    "posted_at": "2026-12-29T12:09:55+00:00"
+  },
+  {
+    "url": "sciencealert.com/nasa-is-monitoring-a-vast-growing-anomaly-in-earths-magnetic-field",
+    "title": "NASA Is Monitoring a Vast, Growing Anomaly in Earth's Magnetic Field",
+    "normalized_title": "anomaly earth field growing magnetic monitoring nasa s vast",
+    "source": "ScienceAlert",
+    "platform": "youtube",
+    "media_id": "SRUXFi3aqtY",
+    "posted_at": "2026-12-29T12:09:55+00:00"
   }
 ]
