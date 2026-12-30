@@ -1483,5 +1483,50 @@
     "platform": "youtube_short",
     "media_id": "9STtSzAAnRg",
     "posted_at": "2026-12-30T03:26:54+00:00"
+  },
+  {
+    "url": "androidauthority.com/t-mobile-satellite-connectivity-winter-storms-3750879",
+    "title": "T-Mobile opens its Starlink-powered satellite service to all customers in storm-hit areas",
+    "normalized_title": "all areas customers hit mobile opens powered satellite service starlink storm t",
+    "source": "Android Authority",
+    "platform": "youtube",
+    "media_id": "_F7-MCMVKMU",
+    "posted_at": "2026-12-30T12:19:59+00:00"
+  },
+  {
+    "url": "cnevpost.com/2026/12/30/tesla-giga-shanghai-rolls-off-1-millionth-vehicle-2026",
+    "title": "Tesla Giga Shanghai rolls off 1 millionth vehicle of 2026, hitting annual milestone for first time",
+    "normalized_title": "1 2026 annual first giga hitting milestone millionth off rolls shanghai tesla time vehicle",
+    "source": "CnEVPost",
+    "platform": "youtube",
+    "media_id": "_F7-MCMVKMU",
+    "posted_at": "2026-12-30T12:19:59+00:00"
+  },
+  {
+    "url": "theverge.com/tech/1063485/google-pixel-ai-removes-camera-coach-feature",
+    "title": "Google pulls yet another Pixel AI feature that it hyped at launch",
+    "normalized_title": "ai another feature google hyped launch pixel pulls yet",
+    "source": "The Verge",
+    "platform": "youtube",
+    "media_id": "_F7-MCMVKMU",
+    "posted_at": "2026-12-30T12:19:59+00:00"
+  },
+  {
+    "url": "thehackernews.com/2026/12/new-macos-rpg-stealer-poses-as-chrome.html",
+    "title": "New macOS RPG Stealer Poses as Chrome Update to Steal Passwords and Hijack Browser Sessions",
+    "normalized_title": "browser chrome hijack macos passwords poses rpg sessions steal stealer update",
+    "source": "The Hacker News",
+    "platform": "youtube",
+    "media_id": "_F7-MCMVKMU",
+    "posted_at": "2026-12-30T12:19:59+00:00"
+  },
+  {
+    "url": "sciencealert.com/scientists-have-created-a-biological-pacemaker-right-inside-a-beating-pig-heart",
+    "title": "Scientists Have Created a Biological Pacemaker Right Inside a Beating Pig Heart",
+    "normalized_title": "beating biological created heart inside pacemaker pig right scientists",
+    "source": "ScienceAlert",
+    "platform": "youtube",
+    "media_id": "_F7-MCMVKMU",
+    "posted_at": "2026-12-30T12:19:59+00:00"
   }
 ]
