@@ -110,9 +110,13 @@ WEEKLY_PROGRAM = {
         "target_words": (110, 210),
         "headline": "USEFUL BUDGET GADGET",
         "focus": (
-            "Discover ONE unique, useful, low-cost gadget priced strictly between ₹299 and ₹1,999. "
-            "Follow this exact 4-part structure: (1) What it is, (2) Exact daily use-case, "
-            "(3) Real price in digits (₹299-₹1,999) & honest pros/cons, (4) Mandatory sign-off: അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."
+            "Discover ONE unique, useful, low-cost Amazon India / Flipkart gadget priced strictly between ₹299 and ₹1,999 "
+            "(or a high-retention India vs Qatar price saving / UPI-WhatsApp scam alert gadget). "
+            "Follow this exact 4-part structure: "
+            "(1) PUNCHY FIRST-2-SECOND HOOK right in the first 35-55 chars (price/warning/question — ZERO upfront disclaimer!), "
+            "(2) Exact daily use-case, "
+            "(3) Real price in digits (₹299-₹1,999) & honest pros/cons, "
+            "(4) Mandatory sign-off: അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."
         ),
     },
 }
@@ -161,7 +165,7 @@ STRICT RULES:
 2. Thumbnail Hook (2-4 Bold Words ONLY):
    - thumbnail_text: strictly 2-4 crisp, natural Malayalam/English bold words (e.g., "₹22,000 ലാഭം!", "വാങ്ങണോ? ഒഴിവാക്കണോ?", "സൂക്ഷിക്കുക തട്ടിപ്പ്!"). NEVER repeat the full title, NEVER leave trailing colons (:), NEVER write redundant "ഫോൺ" after a model name, and NEVER invent broken/nonsensical Malayalam words!
    - thumbnail_badge: crisp 1-3 word uppercase badge (e.g., "INDIA vs QATAR", "PHONE BATTLE", "SCAM ALERT", "BUY OR SKIP", "BREAKING").
-3. High-Energy Hook First (NO Opening Disclaimer!): Segment 0 MUST jump straight into a sharp, high-energy hook or surprising fact/price gap in the very first sentence. NEVER open with a disclaimer, "prices may vary", "independent review", or stiff intro templates ("ഇന്നത്തെ എപ്പിസോഡ് ആരംഭിക്കുന്നു").
+3. High-Energy First-2-Second Hook (NO Opening Disclaimer!): Segment 0 MUST open immediately with a punchy first-2-second hook — lead with a sharp price gap, urgent scam warning, or high-curiosity question in the very first sentence (ZERO upfront disclaimers, ZERO "prices may vary", ZERO "independent review", ZERO stiff intro templates like "ഇന്നത്തെ എപ്പിസോഡ് ആരംഭിക്കുന്നു"). Prioritize our highest-retention niches whenever relevant: **India vs Qatar Price Savings**, **WhatsApp/UPI Scam Alerts**, and **Budget Amazon India / Flipkart Deals**.
 4. Dynamic, Non-Boring Malayalam Flow: Write crisp, conversational, punchy, fast-paced Malayalam — zero robotic filler sentences or stiff templates. Format numbers as DIGITS (e.g. 299, 1999, 5000, 120, 2026 — NOT Malayalam number words). Avoid long English sentences inside tts_text.
 5. Zero Banned Fillers: NEVER use കൂട്ടുകാരെ, നന്ദി, സന്തോഷം, or സ്വാഗതം.
 6. Zero Third-Party Channels: NEVER mention NSF, LabPadre, Everyday Astronaut, or any other YouTube creator.
@@ -320,21 +324,23 @@ def _offline_sample_script(day_key: str, deals: list[dict]) -> dict:
 
 
 def _min_spoken_chars(day_key: str) -> int:
-    """Primary spoken Malayalam character target so TTS audio comfortably reaches full episode length."""
+    """Primary spoken Malayalam character target (Attempts 1-2 & expansion goal) for every slot."""
     if day_key == "budget_gadget":
         return 600   # ~35s+ (>= 30s Short floor)
     if day_key == "sunday":
-        return 4200  # ~4+ min target (prompt aims 8+ min)
-    return 1800      # ~105s+ target (prompt aims 2,200+ chars across 5 segments)
+        return 3000  # ~3+ min target (prompt aims 5-8 min across Top 5 stories)
+    return 1800      # ~105s+ target for Mon-Sat wide (prompt aims 2,200+ chars across 5 segments)
 
 
 def _graceful_floor_chars(day_key: str) -> int:
-    """Last-resort floor ONLY on attempt 3 so a crisp ~85-90s script is never thrown away."""
+    """Last-resort floor ONLY on attempt 3 (~60% of target for Sunday = 1800, 1450 for Mon-Sat
+    weekday/Saturday specials, 520 for Budget Short) so good ~2-minute episodes never fail.
+    """
     if day_key == "budget_gadget":
-        return 500   # ~30s Short floor
+        return 520   # ~31s graceful Short floor (safely clears 30s Short gate)
     if day_key == "sunday":
-        return 3200  # ~3+ min last-resort floor
-    return 1450      # ~85s graceful floor (e.g., accepts a clean 1516-char / 89s episode on attempt 3)
+        return 1800  # 60% of 3000 (~106s; cleanly accepts a solid 2155-char / ~127s Sunday episode)
+    return 1450      # ~85s graceful floor for Mon-Sat specials (safely clears 60s wide gate)
 
 
 def _expand_short_segments(
@@ -343,8 +349,8 @@ def _expand_short_segments(
     min_chars: int,
     llm: Writer,
 ) -> dict:
-    """Targeted expansion pass: when a draft is borderline short (1200..min_chars-1), expand ONLY
-    the shortest 2-3 segments to ~450-520 Malayalam chars each instead of regenerating from scratch.
+    """Universal targeted expansion pass for ALL 7 days + Budget Short: whenever a draft falls
+    short of `min_chars`, expand ONLY the shortest segments instead of regenerating from scratch.
     """
     segs = raw_data.get("segments") or []
     if not isinstance(segs, list) or not segs:
@@ -353,9 +359,14 @@ def _expand_short_segments(
     if not indexed:
         return raw_data
     indexed.sort(key=lambda item: item[1])
-    pick = [idx for idx, _ in indexed[:min(3, len(indexed))]]
-    needed = max(350, min_chars - sum(ln for _, ln in indexed) + 260)
-    per_seg_target = max(440, min(560, int(max(ln for _, ln in indexed) + needed / max(1, len(pick)))))
+    max_pick = 5 if day_key == "sunday" else (2 if day_key == "budget_gadget" else 3)
+    pick = [idx for idx, _ in indexed[:min(max_pick, len(indexed))]]
+    cur_total = sum(ln for _, ln in indexed)
+    needed = max(220, min_chars - cur_total + 240)
+    per_seg_cap = 850 if day_key == "sunday" else (320 if day_key == "budget_gadget" else 600)
+    per_seg_floor = 240 if day_key == "budget_gadget" else 440
+    avg_picked = sum(len(str(segs[i].get("tts_text") or "")) for i in pick) / max(1, len(pick))
+    per_seg_target = max(per_seg_floor, min(per_seg_cap, int(avg_picked + needed / max(1, len(pick)))))
 
     subset = [
         {
@@ -496,14 +507,14 @@ def generate_daily_script(day_key: str, dry_run: bool = False, writer: Writer | 
 
     last_error = {"msg": ""}
     graceful_floor = _graceful_floor_chars(day_key)
-    expand_low = 1200 if day_key != "budget_gadget" else 350
+    expand_low = 200 if day_key == "budget_gadget" else 400
 
     def _ask(attempt: int) -> dict:
         llm = writer or Writer(live=True)
         feedback = (
             f"\n\nPREVIOUS DRAFT REJECTED ({last_error['msg']}). "
-            f"Fix that exact issue: write 5 detailed segments of 420-480 Malayalam characters EACH "
-            f"(2,200+ total / at least {min_chars} chars), "
+            f"Fix that exact issue: write 5-6 detailed segments totaling at least {min_chars} Malayalam characters "
+            f"(~{max(420, min_chars // 5)}-{max(480, min_chars // 4)} chars EACH), "
             "keep title <= 60 chars combining searchable English product/brand words + a crisp Malayalam phrase, "
             "use digits (not Malayalam number words), and end with അവസാന തീരുമാനം നിങ്ങളുടേതാണ്."
         ) if last_error["msg"] else ""
@@ -511,20 +522,20 @@ def generate_daily_script(day_key: str, dry_run: bool = False, writer: Writer | 
             raw = llm.reply(prompt + feedback, DailyScriptDraft, rounds=1)
             parsed = DailyScriptDraft.model_validate_json(_json_object(raw))
             draft_dict = parsed.model_dump()
-            # Smart Auto-Expansion Retry: if borderline short (1200..min_chars-1), expand ONLY the shortest
-            # segments cleanly before validating instead of discarding a good script!
+            # Universal Smart Auto-Expansion: whenever ANY day's draft is below its target,
+            # expand ONLY the shortest segments cleanly before validating!
             cur_chars = sum(len(str(s.get("tts_text") or "")) for s in draft_dict.get("segments") or [])
             if expand_low <= cur_chars < min_chars:
-                print(f"  Daily Special draft borderline short ({cur_chars}/{min_chars} chars); running targeted segment expansion")
+                print(f"  Daily Special [{day_key}] draft short ({cur_chars}/{min_chars} chars); running targeted segment expansion")
                 draft_dict = _expand_short_segments(draft_dict, day_key, min_chars, llm)
                 new_chars = sum(len(str(s.get("tts_text") or "")) for s in draft_dict.get("segments") or [])
-                print(f"  After targeted expansion: {new_chars} chars")
-            # Graceful Floor ONLY on final attempt (attempt 3) so a good ~85-90s script isn't wasted
+                print(f"  After targeted expansion [{day_key}]: {new_chars} chars")
+            # Graceful Floor ONLY on final attempt (attempt 3, ~60-67% of target) across EVERY day
             effective_min = graceful_floor if attempt >= 3 else min_chars
             if attempt >= 3:
                 cur_final = sum(len(str(s.get("tts_text") or "")) for s in draft_dict.get("segments") or [])
                 if graceful_floor <= cur_final < min_chars:
-                    print(f"  Attempt 3 graceful floor active: accepting crisp {cur_final}-char (~{cur_final / 17.0:.0f}s) episode (>= {graceful_floor} chars)")
+                    print(f"  Attempt 3 graceful floor active [{day_key}]: accepting crisp {cur_final}-char (~{cur_final / 17.0:.0f}s) episode (>= {graceful_floor} chars)")
             return validate_daily_script(draft_dict, day_key, enforce_length=True, min_chars_override=effective_min)
         except (PipelineError, ValueError) as err:
             last_error["msg"] = str(err)[:240]

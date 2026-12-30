@@ -28,7 +28,11 @@ THUMBNAIL_URL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
 CHANNEL = "@technewtrendml"  # uploads to any other channel are refused
 BASE_TAGS = ["Malayalam Tech News", "Tech News Malayalam", "ടെക് വാർത്ത", "Car News Malayalam",
              "AI News Malayalam", "Cyber Security Malayalam"]
-HASHTAGS = "#MalayalamTech #TechNewsMalayalam"
+HASHTAGS = "#MalayalamTech #TechNewsMalayalam #KeralaTech #TechNewTrendML"
+SEO_CONTACT_LINE = (
+    "പരസ്യങ്ങൾക്കും പ്രൊമോഷനുകൾക്കും (Ads & Sponsorships): "
+    "technewtrendml@gmail.com | Instagram: @technewtrendml"
+)
 SCIENCE_AND_TECHNOLOGY = "28"
 MAX_DESCRIPTION_BYTES, MAX_TAG_CHARACTERS = 4900, 450
 RETRIES, RETRY_WAIT = 6, 10
@@ -99,6 +103,16 @@ def _clean_upload_title(title: str, short: bool = False) -> str:
     return core[:100].strip()
 
 
+def _format_seo_hashtags(extra_tags: list[str] | None = None, short: bool = False) -> str:
+    """Return 3-5 clean, deduplicated SEO hashtags (#Shorts first on vertical Shorts)."""
+    base = ["#MalayalamTech", "#TechNewsMalayalam", "#KeralaTech", "#TechNewTrendML"]
+    raw = (["#Shorts"] if short else []) + [
+        (t if t.startswith("#") else f"#{t}") for t in (extra_tags or []) if str(t).strip()
+    ] + base
+    deduped = list(dict.fromkeys(tag.strip() for tag in raw if tag.strip()))
+    return " ".join(deduped[:5])
+
+
 def build_details(script: dict, short: bool = False) -> dict:
     """Title, description, tags and settings of the video."""
     if short:
@@ -106,17 +120,19 @@ def build_details(script: dict, short: bool = False) -> dict:
         bulletin = {"title": _clean_upload_title(reel["title"], short=True), "description": reel["caption"],
                     "tags": [tag.lstrip("#") for tag in reel["hashtags"].split()],
                     "credits": reel.get("credits", [])}
-        hashtags = " ".join(dict.fromkeys(["#Shorts", *reel["hashtags"].split()]))
+        hashtags = _format_seo_hashtags(reel["hashtags"].split(), short=True)
     else:
-        bulletin, stories, hashtags = script["yt_script"], script["stories"], HASHTAGS
+        bulletin, stories, hashtags = script["yt_script"], script["stories"], _format_seo_hashtags(short=False)
         bulletin = {**bulletin, "title": _clean_upload_title(bulletin["title"], short=False)}
     sources = [source for story in stories for source in (story, *story.get("more_sources", []))]
     credits = list(dict.fromkeys(bulletin.get("credits", [])))
+    contact_block = "" if "technewtrendml@gmail.com" in str(bulletin.get("description") or "").lower() else SEO_CONTACT_LINE
     blocks = [bulletin["description"],
               "\n".join(bulletin.get("chapters", [])),
               "വാർത്താ ഉറവിടങ്ങൾ:\n" + "\n".join(
                   f"• {s['source']}: {s['url']}" for s in sources),
               "\n".join(credits),
+              contact_block,
               "The script, voice and presenter are made with AI."]
     text = re.sub(r"[<>]", "", "\n\n".join(block for block in blocks if block))
     room = MAX_DESCRIPTION_BYTES - len(hashtags.encode()) - 2
@@ -313,12 +329,14 @@ def upload_file(video_path: Path, title: str, description: str,
     if privacy not in ("private", "unlisted", "public"):
         raise PipelineError("YOUTUBE_PRIVACY must be private, unlisted or public")
     clean_title = _clean_upload_title(str(title or ""), short=short)
-    hashtags = f"#Shorts {HASHTAGS}" if short else HASHTAGS
+    hashtags = _format_seo_hashtags(short=short)
     body = re.sub(r"[<>]", "", str(description or "")).strip()
+    if "technewtrendml@gmail.com" not in body.lower():
+        body = f"{body}\n\n{SEO_CONTACT_LINE}".strip()
     if "made with AI" not in body:
         body = f"{body}\n\nThe script, voice and presenter are made with AI.".strip()
     room = MAX_DESCRIPTION_BYTES - len(hashtags.encode()) - 2
-    final_desc = f"{_shorten(body, room)}\n\n{hashtags}" if hashtags not in body else _shorten(body, MAX_DESCRIPTION_BYTES)
+    final_desc = f"{_shorten(body, room)}\n\n{hashtags}" if "#MalayalamTech" not in body else _shorten(body, MAX_DESCRIPTION_BYTES)
     clean_tags, used = [], 0
     for tag in dict.fromkeys([*(tags or []), *BASE_TAGS]):
         tag = re.sub(r"[<>,\"]", "", str(tag)).strip()

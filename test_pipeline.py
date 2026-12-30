@@ -2310,6 +2310,68 @@ class Pronunciation(unittest.TestCase):
         self.assertGreaterEqual(total3, 1450)
         self.assertLess(total3, 1800)
 
+        # Verify YouTube SEO template (defaultLanguage/AudioLanguage='ml', categoryId='28',
+        # selfDeclaredMadeForKids=False, technewtrendml@gmail.com, 3-5 hashtags)
+        import upload_youtube as yt_mod
+        seo_sample = yt_mod.build_details({
+            "stories": [{"source": "TechCrunch", "url": "https://techcrunch.com/1"}],
+            "yt_script": {"title": "iPhone 17 Air: ഖത്തറിൽ ₹15,000 ലാഭം!", "description": "വിവരണം",
+                          "tags": ["iPhone 17 Air"], "credits": [], "chapters": []},
+            "ig_script": {"sections": [{"story": 0}], "title": "iPhone 17 Air: ഖത്തറിൽ ₹15,000 ലാഭം!",
+                          "caption": "ക്യാപ്ഷൻ", "hashtags": "#iPhone17 #MalayalamTech"},
+        }, short=True)
+        self.assertEqual(seo_sample["snippet"]["defaultLanguage"], "ml")
+        self.assertEqual(seo_sample["snippet"]["defaultAudioLanguage"], "ml")
+        self.assertEqual(seo_sample["snippet"]["categoryId"], "28")
+        self.assertFalse(seo_sample["status"]["selfDeclaredMadeForKids"])
+        self.assertIn("technewtrendml@gmail.com", seo_sample["snippet"]["description"])
+        hash_line = seo_sample["snippet"]["description"].strip().splitlines()[-1]
+        self.assertTrue(3 <= len([h for h in hash_line.split() if h.startswith("#")]) <= 5, hash_line)
+
+        # 5. Sunday universal expansion & attempt-3 graceful floor (1800 chars = 60% of 3000) accepts a 2155-char (~127s) episode
+        sun_sample = ds._offline_sample_script("sunday", [])
+        sun_seg_431 = (base_seg * 4)[:431]  # 5 * 431 = 2155 chars
+        sun_draft = {
+            **sun_sample,
+            "segments": [
+                {"label": f"STORY {i+1}", "product_name": "iPhone 16 Pro", "category": "phone",
+                 "image_query": "Apple iPhone 16 Pro smartphone", "india_price": "₹1,19,900", "gulf_price": "",
+                 "badge": "TOP 5", "highlights": ["A18 Pro Chip"], "verdict": "മികച്ച അപ്ഡേറ്റ്",
+                 "tts_text": sun_seg_431 + (" അവസാന തീരുമാനം നിങ്ങളുടേതാണ്." if i == 4 else "")}
+                for i in range(5)
+            ],
+        }
+        # First verify targeted expansion lifts Sunday cleanly over 3000 chars on attempt 1
+        sun_expanded = {
+            "segments": [
+                {"index": i, "tts_text": sun_seg_431 + " " + base_seg * 2}
+                for i in range(4)
+            ]
+        }
+        with mock.patch.object(ds.radar, "collect_candidates", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            sun_ok = ds.generate_daily_script("sunday", dry_run=False, writer=_FakeWriter([sun_draft, sun_expanded]))
+        self.assertGreaterEqual(sum(len(s["tts_text"]) for s in sun_ok["segments"]), 3000)
+
+        # Next verify attempt-3 graceful floor (1800 chars) accepts a 2155-char Sunday script cleanly if expansion didn't add enough
+        with mock.patch.object(ds.radar, "collect_candidates", return_value=[]), \
+                mock.patch.object(ds.qg.time, "sleep"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            sun_graceful = ds.generate_daily_script(
+                "sunday", dry_run=False,
+                writer=_FakeWriter([sun_draft, no_gain, sun_draft, no_gain, sun_draft, no_gain]),
+            )
+        sun_total = sum(len(s["tts_text"]) for s in sun_graceful["segments"])
+        self.assertGreaterEqual(sun_total, 1800)
+        self.assertLess(sun_total, 3000)
+
+        # Verify ALL 7 days + budget_gadget have graceful_floor < min_chars and well above 30s/60s duration floors
+        for slot in (*ds.DAY_ORDER, "budget_gadget"):
+            mc, gf = ds._min_spoken_chars(slot), ds._graceful_floor_chars(slot)
+            self.assertLess(gf, mc, slot)
+            min_safe = 510 if slot == "budget_gadget" else 1020
+            self.assertGreaterEqual(gf, min_safe, slot)
+
 
 if __name__ == "__main__":
     unittest.main()
