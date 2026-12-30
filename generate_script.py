@@ -51,7 +51,7 @@ FRAME_LENGTH = 470  # intro and outro
 PART_LENGTH = (500, 680)  # each part of a ~1:30-2:00 min breaking bulletin
 BREAKING_LENGTH = (1550, 2350)  # ~1:30 to 2:00 min max (~240-280 crisp Malayalam words total)
 BREAKING_MAX_WORDS = 280  # hard word ceiling for single-story breaking news videos
-TITLE_LENGTH = 65  # longer titles are cut off in the search and on phones
+TITLE_LENGTH = 55  # punchy mobile-first cap before @technewtrendml so headlines never get cut off
 CHARACTERS_PER_WORD = 9  # Gemini follows a word count better than a character count
 # Names of the two scripts in latest_script.json.
 SCRIPT_KEYS = {"reel": "ig_script", "bulletin": "yt_script"}
@@ -132,16 +132,14 @@ KEEP THEM WATCHING
 - ZERO THIRD-PARTY RULE: NEVER mention third-party YouTube channels or creators (such as
   NASASpaceflight, NSF, LabPadre, Everyday Astronaut) anywhere in scripts, titles, or descriptions.
 - HIGH-CTR SINGLE-TOPIC TITLE & THUMBNAIL RULES:
-  - Strictly NEVER use generic titles like "Daily Tech News", "Tech Update", "2-Minute Bulletin",
-    "News Bulletin", or leading dates ("Dec 22", "2026-12-22").
-  - Focus EVERY title on ONE clear main hook (55–65 chars max) instead of cramming two unrelated
-    stories into a single headline (e.g., "iPhone 17 Air: ഖത്തറിൽ ₹15,000 ലാഭം!"). Put price,
-    number, or a crisp question upfront in the first 50 characters.
+  - MAX 55 CHARACTERS! Put the **number, price, or urgent warning FIRST** (e.g., "₹15,000 ലാഭം! iPhone 17 Air ഖത്തറിൽ വാങ്ങണോ?" or "ഈ WhatsApp മെസ്സേജ് വന്നാൽ ഉടൻ ഡിലീറ്റ് ചെയ്യൂ!").
+  - Focus EVERY title on **1 single clear topic** — NEVER stuff two unrelated stories into one headline.
+  - STRICTLY BAN boring filler endings: "അറിയേണ്ട പ്രധാന ടെക് വാർത്തകൾ", "പുതിയ സർപ്രൈസ്", "പുതിയ ഫോൺ", "വിശദാംശങ്ങൾ അറിയാം", plus generic labels ("Daily Tech News", "Tech Update", "2-Minute Bulletin", leading dates).
   - NEVER end titles or thumbnail hooks with a trailing colon (:), NEVER add redundant "ഫോൺ" right
     after a smartphone model name (write "iPhone 16", not "iPhone 16 ഫോൺ"), and NEVER output
     broken/nonsensical Malayalam words.
   - Naturally balance searchable English tech keywords (OpenAI, SpaceX Starship, AI Agent, iPhone)
-    with sharp, natural Malayalam phrasing. Never promise anything not delivered in the video.
+    with sharp, curiosity-driven Malayalam phrasing. Never promise anything not delivered in the video.
 
 SPOKEN TEXT is read aloud by a Malayalam voice, so it uses Malayalam letters ONLY. Write every
 English word, brand and abbreviation the way Malayalis say it: WhatsApp = വാട്സാപ്പ്, AI = എഐ,
@@ -606,12 +604,16 @@ def _check_question(text: str) -> None:
 
 
 def _check_title(title: str) -> str:
+    import text_clean as tc
+
     title = re.sub(r"[<>#]", "", _clean(title))
     if not 5 <= len(title) <= TITLE_LENGTH:
         raise ValueError(f"the title has {len(title)} characters, at most {TITLE_LENGTH} are allowed: "
-                         "lead with the breaking hook in the first 50 characters")
+                         "put the price/number/warning hook first in <= 55 characters")
     if GENERIC_TITLE_RE.search(title):
         raise ValueError("title cannot use generic labels (Daily Tech News, Tech Update, 2-Minute Bulletin) or leading dates")
+    if tc.BANNED_TITLE_FILLER_RE.search(title):
+        raise ValueError("title uses a boring filler ending ('അറിയേണ്ട പ്രധാന ടെക് വാർത്തകൾ', 'പുതിയ സർപ്രൈസ്', 'പുതിയ ഫോൺ') — write a punchy curiosity hook")
     if THIRD_PARTY_CHANNELS_RE.search(title):
         raise ValueError("title cannot mention third-party YouTube channels or creators")
     if not re.search("[A-Za-z]{2}", title) or not re.search(r"[\u0d00-\u0d7f]", title):

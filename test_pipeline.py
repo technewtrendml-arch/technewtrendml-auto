@@ -1597,10 +1597,12 @@ class Live(unittest.TestCase):
             "2-Minute Bulletin: SpaceX വിക്ഷേപണം",
             "Dec 22: OpenAI പുതിയ അപ്ഡേറ്റ്",
             "NSF SpaceX Starship പുതിയ വിവരങ്ങൾ",
+            "Samsung Galaxy S25 Ultra പുതിയ സർപ്രൈസ്",
+            "iPhone 17 അറിയേണ്ട പ്രധാന ടെക് വാർത്തകൾ",
         ):
             with self.assertRaises(ValueError):
                 generate_script._check_title(bad_title)
-        self.assertTrue(generate_script._check_title("OpenAI AI Agents quit chip design? വെർച്വൽ കല്യാണവും കവിതയും!"))
+        self.assertTrue(generate_script._check_title("₹15,000 ലാഭം! iPhone 17 Air ഖത്തറിൽ വാങ്ങണോ?"))
 
         # Sample OpenAI EIM1 Goal Drift Special Bulletin validates cleanly.
         sample_path = Path("scripts/sample_openai_eim1_bulletin.json")
@@ -2225,6 +2227,27 @@ class Pronunciation(unittest.TestCase):
         self.assertEqual(pv.validate_thumb_text("iPhone 16 Pro ഫോൺ: ₹15,000!"), "iPhone 16 Pro ₹15,000!")
         self.assertEqual(pv.validate_thumb_text("₹22,000 ലാഭം!:"), "₹22,000 ലാഭം!")
         self.assertEqual(pv.validate_thumb_text("Gemini ക്യാട്ട"), "വലിയ മാറ്റം!")
+        # Explosive 1-word Malayalam warning hook ('വാങ്ങരുത്!') & 2-word hooks preserved cleanly
+        self.assertEqual(pv.validate_thumb_text("വാങ്ങരുത്!"), "വാങ്ങരുത്!")
+        self.assertEqual(pv.validate_thumb_text("₹15,000 ലാഭം!:"), "₹15,000 ലാഭം!")
+        self.assertEqual(pv.validate_thumb_text("പുതിയ തട്ടിപ്പ്!:"), "പുതിയ തട്ടിപ്പ്!")
+
+        # High-contrast complementary badge palettes: Emerald Green (#00C853) for deals/savings, Bright Red (#E50914) for scams
+        self.assertEqual(pv._badge_palette("INDIA vs QATAR")[0], (0, 200, 83))
+        self.assertEqual(pv._badge_palette("DEAL ALERT")[0], (0, 200, 83))
+        self.assertEqual(pv._badge_palette("SCAM ALERT")[0], (229, 9, 20))
+        self.assertEqual(pv._badge_palette("BREAKING")[0], (229, 9, 20))
+
+        # Banned boring filler endings stripped & max 55 chars enforced
+        self.assertEqual(
+            pv.sanitize_hook_title("₹15,000 ലാഭം! iPhone 17 Air അറിയേണ്ട പ്രധാന ടെക് വാർത്തകൾ"),
+            "₹15,000 ലാഭം! iPhone 17 Air",
+        )
+        self.assertEqual(
+            pv.sanitize_hook_title("Samsung Galaxy S25 Ultra പുതിയ സർപ്രൈസ്"),
+            "Samsung Galaxy S25 Ultra",
+        )
+        self.assertLessEqual(len(pv.sanitize_hook_title("₹15,000 ലാഭം! iPhone 17 Air ഖത്തറിൽ വാങ്ങണോ?")), 55)
 
         # 6. Single-topic hook-first title sanitization (strips trailing ':', redundant 'ഫോൺ', trims 2nd unrelated story)
         cleaned_single = pv.sanitize_hook_title(

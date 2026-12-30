@@ -161,10 +161,10 @@ Write today's Daily Special episode: "{show_name}" ({day_key}).
 Editorial focus: {focus}
 
 STRICT RULES:
-1. High-CTR Single-Topic Malayalam Hook-First Title: 55-65 chars MAX before channel tag. Focus on ONE clear main hook (e.g., "iPhone 17 Air: ഖത്തറിൽ ₹15,000 ലാഭം!" or "₹22,000 ലാഭം?! iPhone 16 Pro India vs Qatar!"). NEVER stuff two unrelated stories into one title, NEVER end with a trailing colon (:), NEVER put redundant "ഫോൺ" right after a model name, and NEVER use generic labels ("Daily Tech News", "Tech Update", "2-Minute Bulletin", leading dates).
-2. Thumbnail Hook (2-4 Bold Words ONLY):
-   - thumbnail_text: strictly 2-4 crisp, natural Malayalam/English bold words (e.g., "₹22,000 ലാഭം!", "വാങ്ങണോ? ഒഴിവാക്കണോ?", "സൂക്ഷിക്കുക തട്ടിപ്പ്!"). NEVER repeat the full title, NEVER leave trailing colons (:), NEVER write redundant "ഫോൺ" after a model name, and NEVER invent broken/nonsensical Malayalam words!
-   - thumbnail_badge: crisp 1-3 word uppercase badge (e.g., "INDIA vs QATAR", "PHONE BATTLE", "SCAM ALERT", "BUY OR SKIP", "BREAKING").
+1. Punchy Single-Topic Title (MAX 55 CHARS before @technewtrendml): Put the **number, price, or urgent warning FIRST** (e.g., "₹15,000 ലാഭം! iPhone 17 Air ഖത്തറിൽ വാങ്ങണോ?" or "ഈ WhatsApp മെസ്സേജ് വന്നാൽ ഉടൻ ഡിലീറ്റ് ചെയ്യൂ!"). Focus on **1 single clear topic**. STRICTLY BAN boring filler endings ("അറിയേണ്ട പ്രധാന ടെക് വാർത്തകൾ", "പുതിയ സർപ്രൈസ്", "പുതിയ ഫോൺ"), trailing colons (:), redundant "ഫോൺ" after model names, and generic labels.
+2. Mobile-First Thumbnail Hook (2-3 Bold Words ONLY):
+   - thumbnail_text: strictly **2-3 ultra-punchy bold words** (or 1 explosive warning word) that pop on small phone screens (e.g., "₹15,000 ലാഭം!", "വാങ്ങരുത്!", "പുതിയ തട്ടിപ്പ്!"). NEVER repeat the full title, NEVER leave trailing colons (:), NEVER write redundant "ഫോൺ" after a model name, and NEVER invent broken/nonsensical Malayalam words!
+   - thumbnail_badge: crisp 1-3 word uppercase badge — use savings/deals tags ("INDIA vs QATAR", "DEAL ALERT", "BUDGET DEALS") for Emerald Green badge or warning/breaking tags ("SCAM ALERT", "BREAKING", "BUY OR SKIP") for Bright Red badge.
 3. High-Energy First-2-Second Hook (NO Opening Disclaimer!): Segment 0 MUST open immediately with a punchy first-2-second hook — lead with a sharp price gap, urgent scam warning, or high-curiosity question in the very first sentence (ZERO upfront disclaimers, ZERO "prices may vary", ZERO "independent review", ZERO stiff intro templates like "ഇന്നത്തെ എപ്പിസോഡ് ആരംഭിക്കുന്നു"). Prioritize our highest-retention niches whenever relevant: **India vs Qatar Price Savings**, **WhatsApp/UPI Scam Alerts**, and **Budget Amazon India / Flipkart Deals**.
 4. Dynamic, Non-Boring Malayalam Flow: Write crisp, conversational, punchy, fast-paced Malayalam — zero robotic filler sentences or stiff templates. Format numbers as DIGITS (e.g. 299, 1999, 5000, 120, 2026 — NOT Malayalam number words). Avoid long English sentences inside tts_text.
 5. Zero Banned Fillers: NEVER use കൂട്ടുകാരെ, നന്ദി, സന്തോഷം, or സ്വാഗതം.
@@ -196,7 +196,7 @@ def _offline_sample_script(day_key: str, deals: list[dict]) -> dict:
     top_deal = deals[0] if deals else {"product": "Qubo Portable EV Tyre Inflator", "price_inr": "1,699", "store": "Amazon India"}
     if day_key == "budget_gadget":
         return {
-            "title": "₹1,699-ന് EV ടയർ പമ്പ്?! വാങ്ങണോ ഒഴിവാക്കണോ? സത്യസന്ധ റിവ്യൂ",
+            "title": "₹1,699-ന് EV ടയർ പമ്പ്?! വാങ്ങണോ ഒഴിവാക്കണോ?",
             "headline": spec["headline"],
             "thumbnail_text": "₹1,699 വാങ്ങണോ?!",
             "thumbnail_badge": "BUDGET PICK",
@@ -242,22 +242,22 @@ def _offline_sample_script(day_key: str, deals: list[dict]) -> dict:
             ],
         }
     titles = {
-        "monday": "₹25,000-ന് ഏത് ഫോൺ? OnePlus vs Nothing vs iQOO ഫൈനൽ വിധി!",
-        "tuesday": "UPI & WhatsApp വഴി പണം പോയോ? 4 പുത്തൻ തട്ടിപ്പുകൾ സൂക്ഷിക്കുക!",
-        "wednesday": "₹22,000 ലാഭം?! iPhone 16 Pro: India vs Qatar എവിടെ വാങ്ങാം?",
-        "thursday": "2026-ൽ ഈ EV & ഗാഡ്ജറ്റ് വാങ്ങണോ? സത്യസന്ധമായ Buy or Skip!",
-        "friday": "iPhone & Galaxy 2027 ലീക്കുകൾ: സത്യമേത്, വെറും ഹൈപ്പേത്?",
-        "saturday": "₹299–₹1,999: 4 കിടിലൻ Budget Gadgets & Amazon ഡീലുകൾ!",
-        "sunday": "ഈ ആഴ്ചയിലെ 5 വമ്പൻ ടെക് വാർത്തകളും Amazon/Flipkart ഡീലുകളും!",
+        "monday": "₹25,000-ന് ഏത്? OnePlus vs Nothing ഫൈനൽ വിധി!",
+        "tuesday": "ഈ WhatsApp & UPI തട്ടിപ്പ് വന്നാൽ ഉടൻ ഡിലീറ്റ് ചെയ്യൂ!",
+        "wednesday": "₹22,000 ലാഭം! iPhone 16 Pro ഖത്തറിൽ വാങ്ങണോ?",
+        "thursday": "ഈ EV & ഗാഡ്ജറ്റ് വാങ്ങരുത്? 2026 Buy or Skip!",
+        "friday": "iPhone 17 & Galaxy ലീക്കുകൾ: സത്യമോ വെറും ഹൈപ്പോ?",
+        "saturday": "₹299–₹1,999: വാങ്ങേണ്ട 4 Amazon/Flipkart ഗാഡ്ജറ്റുകൾ!",
+        "sunday": "ഈ ആഴ്ചയിലെ 5 വമ്പൻ ടെക് & Amazon ഡീലുകൾ!",
     }
     thumb_hooks = {
         "monday": ("₹25,000 ജേതാവ്?", "PHONE BATTLE"),
-        "tuesday": ("പണം സൂക്ഷിക്കുക!", "SCAM ALERT"),
+        "tuesday": ("പുതിയ തട്ടിപ്പ്!", "SCAM ALERT"),
         "wednesday": ("₹22,000 ലാഭം!", "INDIA vs QATAR"),
-        "thursday": ("വാങ്ങണോ? ഒഴിവാക്കണോ?", "BUY OR SKIP"),
+        "thursday": ("വാങ്ങരുത്!", "BUY OR SKIP"),
         "friday": ("സത്യമോ ഹൈപ്പോ?", "LEAKS CHECK"),
-        "saturday": ("₹299 കിടിലൻ ഗാഡ്ജറ്റ്", "BUDGET DEALS"),
-        "sunday": ("ടോപ്പ് 5 വാർത്തകൾ!", "WEEKLY TOP 5"),
+        "saturday": ("₹299 ഡീലുകൾ!", "BUDGET DEALS"),
+        "sunday": ("ടോപ്പ് 5 ഡീലുകൾ!", "DEAL ALERT"),
     }
     t_text, t_badge = thumb_hooks[day_key]
     headlines = {
@@ -411,7 +411,7 @@ def validate_daily_script(data: dict, day_key: str, *, enforce_length: bool = Fa
                           min_chars_override: int | None = None) -> dict:
     if day_key not in WEEKLY_PROGRAM:
         raise PipelineError(f"Unknown daily special key: {day_key}")
-    title = _check_title(pv.sanitize_hook_title(str(data.get("title") or ""), max_core=65))
+    title = _check_title(pv.sanitize_hook_title(str(data.get("title") or ""), max_core=55))
     if GENERIC_TITLE_RE.search(title):
         raise PipelineError("Daily Special title uses a forbidden generic label or leading date")
     segments = data.get("segments") or []

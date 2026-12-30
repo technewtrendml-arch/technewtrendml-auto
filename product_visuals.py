@@ -50,6 +50,7 @@ OFFICIAL_RENDER_DOMAINS = (
 )
 NON_PRODUCT_ART_RE = re.compile(
     r"\b(?:castle|fantasy|abstract|cartoon|illustration|drawing|sketch|clipart|vector|"
+    r"logo|logos|icon|icons|symbol|emblem|trademark|badge\s*png|"
     r"wallpaper|collage|infographic|meme|mockup\s*template|hand\s*drawn|watercolor|"
     r"keyboard|keyboards|webpage|website|browser|popup|pop-up|screenshot|screenshots|"
     r"instagram|facebook|whatsapp\s*ui|login|signup|sign-up|notification|banner|flyer|poster|"
@@ -422,20 +423,32 @@ def _extract_white_studio_cutout(im: Image.Image) -> Image.Image:
 
 
 def _is_white_webpage_or_ui(rgb: Image.Image) -> bool:
-    """Reject white webpage screenshots, popup UIs, and social-media cards masquerading as product photos."""
+    """Reject white webpage screenshots, popup UIs, social-media cards, and text-heavy article
+    screenshots (both light-mode and dark-mode) masquerading as product photos.
+    """
     small = np.asarray(rgb.resize((240, 160), Image.Resampling.BILINEAR), dtype=np.uint8)
-    # Webpage screenshots have huge flat bright-white areas (>72%) AND horizontal header/bar seams at the top
+    # 1. Light-mode webpage/UI screenshots
     bright_flat = (small.min(axis=2) >= 236) & ((small.max(axis=2) - small.min(axis=2)) <= 10)
     white_ratio = float(bright_flat.mean())
-    if white_ratio < 0.72:
-        return False
-    # Check if top strip has a dark/gray browser toolbar or flat horizontal divider line across >65% of width
-    top_luma = small[:24].mean(axis=2)
-    row_diffs = np.abs(np.diff(top_luma, axis=0)).mean(axis=1)
-    has_chrome_bar = bool(float(row_diffs.max()) > 18.0 and float((top_luma.std(axis=1) < 22.0).mean()) > 0.5)
-    # Also reject if image is >86% blank white with tiny scattered text-line rows (typical webpage/table)
-    non_white_rows = float(((~bright_flat).mean(axis=1) > 0.04).mean())
-    return has_chrome_bar or (white_ratio > 0.86 and non_white_rows > 0.55)
+    if white_ratio >= 0.72:
+        top_luma = small[:24].mean(axis=2)
+        row_diffs = np.abs(np.diff(top_luma, axis=0)).mean(axis=1)
+        has_chrome_bar = bool(float(row_diffs.max()) > 18.0 and float((top_luma.std(axis=1) < 22.0).mean()) > 0.5)
+        non_white_rows = float(((~bright_flat).mean(axis=1) > 0.04).mean())
+        if has_chrome_bar or (white_ratio > 0.86 and non_white_rows > 0.55):
+            return True
+
+    # 2. Text-heavy screenshots / spec-sheet tables (flat background + many alternating horizontal text bands)
+    gray = small.mean(axis=2)
+    h_grad = np.abs(np.diff(gray, axis=1)).mean(axis=1)  # per-row horizontal sharpness (text lines spike here)
+    low_sat = float(((small.max(axis=2) - small.min(axis=2)) <= 16).mean())
+    if low_sat > 0.82:
+        text_band_rows = h_grad > 9.5
+        quiet_gap_rows = h_grad < 2.2
+        transitions = int(np.abs(np.diff(text_band_rows.astype(np.int8))).sum())
+        if float(text_band_rows.mean()) > 0.30 and float(quiet_gap_rows.mean()) > 0.20 and transitions >= 18:
+            return True
+    return False
 
 
 def _has_corner_watermark(rgb: Image.Image) -> bool:
@@ -839,42 +852,63 @@ def compose_studio_product_card(
     ox = (cw - fw) // 2
     oy = top_reserve + pad_y + (inner_h - fh) // 2
 
-    # 3. Soft ambient back-glow + realistic drop shadow beneath the device
+    # 3. Crisp bright rim-glow + soft ambient aura + realistic drop shadow beneath the device
     if is_cutout:
         alpha_chan = fitted.getchannel("A")
-        # Soft ambient halo behind device
-        halo = Image.new("L", (cw, ch), 0)
-        halo.paste(alpha_chan, (ox, oy))
-        halo = halo.filter(ImageFilter.GaussianBlur(34)).point(lambda v: int(v * 0.38))
-        halo_layer = Image.new("RGBA", (cw, ch), (*accent_rgb, 255))
-        halo_layer.putalpha(halo)
-        card = Image.alpha_composite(card, halo_layer)
+        # Wide soft ambient studio aura
+        aura = Image.new("L", (cw, ch), 0)
+        aura.paste(alpha_chan, (ox, oy))
+        aura = aura.filter(ImageFilter.GaussianBlur(36)).point(lambda v: int(v * 0.44))
+        aura_layer = Image.new("RGBA", (cw, ch), (*accent_rgb, 255))
+        aura_layer.putalpha(aura)
+        card = Image.alpha_composite(card, aura_layer)
+
+        # Tight bright rim-glow right around silhouette edge so hardware separates sharply from dark bg
+        rim_mask = Image.new("L", (cw, ch), 0)
+        rim_mask.paste(alpha_chan.filter(ImageFilter.MaxFilter(7)), (ox, oy))
+        rim_mask = rim_mask.filter(ImageFilter.GaussianBlur(9)).point(lambda v: int(v * 0.65))
+        rim_layer = Image.new("RGBA", (cw, ch), (
+            min(255, accent_rgb[0] + 70), min(255, accent_rgb[1] + 55), min(255, accent_rgb[2] + 45), 255
+        ))
+        rim_layer.putalpha(rim_mask)
+        card = Image.alpha_composite(card, rim_layer)
 
         # Grounded drop shadow
         shadow = Image.new("L", (cw, ch), 0)
         shadow.paste(alpha_chan, (ox, oy + max(10, int(fh * 0.035))))
-        shadow = shadow.filter(ImageFilter.GaussianBlur(22)).point(lambda v: int(v * 0.72))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(22)).point(lambda v: int(v * 0.78))
         shadow_layer = Image.new("RGBA", (cw, ch), (2, 5, 14, 255))
         shadow_layer.putalpha(shadow)
         card = Image.alpha_composite(card, shadow_layer)
 
         card.alpha_composite(fitted, (ox, oy))
     else:
-        # Opaque studio photograph: float inside a crisp rounded frame with drop shadow & subtle rim
+        # Opaque studio photograph: float inside a crisp rounded frame with bright rim-glow & drop shadow
         r = min(20, max(10, min(fw, fh) // 22))
         photo_mask = Image.new("L", (fw, fh), 0)
         ImageDraw.Draw(photo_mask).rounded_rectangle((0, 0, fw - 1, fh - 1), radius=r, fill=255)
 
-        halo = Image.new("L", (cw, ch), 0)
-        halo.paste(photo_mask, (ox, oy))
-        halo = halo.filter(ImageFilter.GaussianBlur(30)).point(lambda v: int(v * 0.30))
-        halo_layer = Image.new("RGBA", (cw, ch), (*accent_rgb, 255))
-        halo_layer.putalpha(halo)
-        card = Image.alpha_composite(card, halo_layer)
+        aura = Image.new("L", (cw, ch), 0)
+        aura.paste(photo_mask, (ox, oy))
+        aura = aura.filter(ImageFilter.GaussianBlur(34)).point(lambda v: int(v * 0.38))
+        aura_layer = Image.new("RGBA", (cw, ch), (*accent_rgb, 255))
+        aura_layer.putalpha(aura)
+        card = Image.alpha_composite(card, aura_layer)
+
+        rim_glow = Image.new("L", (cw, ch), 0)
+        ImageDraw.Draw(rim_glow).rounded_rectangle(
+            (ox - 3, oy - 3, ox + fw + 2, oy + fh + 2), radius=r + 3, outline=255, width=6,
+        )
+        rim_glow = rim_glow.filter(ImageFilter.GaussianBlur(8)).point(lambda v: int(v * 0.72))
+        rim_layer = Image.new("RGBA", (cw, ch), (
+            min(255, accent_rgb[0] + 65), min(255, accent_rgb[1] + 50), min(255, accent_rgb[2] + 40), 255
+        ))
+        rim_layer.putalpha(rim_glow)
+        card = Image.alpha_composite(card, rim_layer)
 
         shadow = Image.new("L", (cw, ch), 0)
         shadow.paste(photo_mask, (ox, oy + 14))
-        shadow = shadow.filter(ImageFilter.GaussianBlur(20)).point(lambda v: int(v * 0.75))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(20)).point(lambda v: int(v * 0.80))
         shadow_layer = Image.new("RGBA", (cw, ch), (2, 5, 14, 255))
         shadow_layer.putalpha(shadow)
         card = Image.alpha_composite(card, shadow_layer)
@@ -882,10 +916,10 @@ def compose_studio_product_card(
         framed = fitted.copy()
         framed.putalpha(photo_mask)
         card.alpha_composite(framed, (ox, oy))
-        # Subtle specular hairline border around floating studio photo
+        # Crisp bright specular rim border around floating studio photo
         rim = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
         ImageDraw.Draw(rim).rounded_rectangle((ox, oy, ox + fw - 1, oy + fh - 1), radius=r,
-                                              outline=(226, 232, 240, 72), width=2)
+                                              outline=(*accent_rgb, 155), width=2)
         card = Image.alpha_composite(card, rim)
 
     if corner_radius > 0 and not transparent_bg:
@@ -1115,6 +1149,19 @@ def validate_thumb_text(text: str, fallback: str = "വലിയ മാറ്റ
     return clean
 
 
+def _badge_palette(badge: str) -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]:
+    """Return (badge_fill_rgb, badge_text_rgb, rim_glow_rgb) using high-contrast complementary colors:
+    - Emerald Green (#00C853) for deals, price savings, India vs Qatar, and budget picks
+    - Bright Red (#E50914) for scams, warnings, breaking news, live alerts, and tech verdicts
+    """
+    up = (badge or "").upper()
+    if any(tok in up for tok in ("DEAL", "SAVING", "OFFER", "QATAR", "INDIA VS", "BUDGET", "PRICE", "SALE", "ലാഭം")):
+        return (0, 200, 83), (6, 22, 12), (20, 232, 124)       # Emerald Green #00C853 + bright emerald rim glow
+    if any(tok in up for tok in ("SCAM", "ALERT", "WARN", "DANGER", "STOP", "AVOID", "SKIP", "തട്ടിപ്പ്")):
+        return (229, 9, 20), (255, 255, 255), (255, 72, 82)    # Bright Red #E50914 + crimson rim glow
+    return (229, 9, 20), (255, 255, 255), (56, 189, 248)       # Bright Red #E50914 + electric cyan rim glow
+
+
 def draw_stroked_text(
     img: Image.Image,
     painter: TextPainter,
@@ -1124,13 +1171,13 @@ def draw_stroked_text(
     font_size: int,
     fill_rgb: tuple[int, int, int],
     *,
-    stroke_px: int = 7,
-    shadow_offset: tuple[int, int] = (5, 7),
+    stroke_px: int = 11,
+    shadow_offset: tuple[int, int] = (7, 10),
     max_width: int | None = None,
-    min_size: int = 38,
+    min_size: int = 44,
     label: str = "thumbnail text",
 ) -> tuple[int, float]:
-    """Draw bold HarfBuzz Malayalam+English text with heavy dark stroke & drop shadow for max mobile CTR."""
+    """Draw mobile-first bold HarfBuzz Malayalam+English text with thick dark outline & deep drop shadow."""
     clean = _sanitize_overlay_text(text)
     if not clean:
         return font_size, 0.0
@@ -1142,19 +1189,19 @@ def draw_stroked_text(
     mask = Image.new("L", img.size, 0)
     painter.draw(mask, clean, x, y_baseline, size)
 
-    # Heavy black outline stroke via MaxFilter dilation + soft drop shadow
+    # Thick dark outline stroke via MaxFilter dilation + deep high-contrast drop shadow
     k = max(3, (stroke_px * 2) | 1)
     stroke_mask = mask.filter(ImageFilter.MaxFilter(k))
     shadow_mask = Image.new("L", img.size, 0)
     shadow_mask.paste(stroke_mask, shadow_offset)
-    shadow_mask = shadow_mask.filter(ImageFilter.GaussianBlur(4))
+    shadow_mask = shadow_mask.filter(ImageFilter.GaussianBlur(5))
 
     base = img.convert("RGBA")
-    shadow_layer = Image.new("RGBA", img.size, (0, 0, 0, 220))
+    shadow_layer = Image.new("RGBA", img.size, (0, 0, 0, 242))
     shadow_layer.putalpha(shadow_mask)
     base = Image.alpha_composite(base, shadow_layer)
 
-    stroke_layer = Image.new("RGBA", img.size, (4, 8, 18, 255))
+    stroke_layer = Image.new("RGBA", img.size, (3, 6, 14, 255))
     stroke_layer.putalpha(stroke_mask)
     base = Image.alpha_composite(base, stroke_layer)
 
@@ -1180,11 +1227,12 @@ def render_ctr_thumbnail(
     fallback_specs: list[str] | None = None,
     painter: TextPainter | None = None,
 ) -> Path:
-    """Render a 1280x720 avatar-free high-CTR YouTube thumbnail:
+    """Render a 1280x720 mobile-first, avatar-free high-CTR YouTube thumbnail:
     - Strictly NO AI avatar / presenter cutout anywhere on the thumbnail
-    - High-contrast dark studio backdrop + LARGE studio-framed real visual (or clean branded spec card if None)
-    - Crisp red top-left badge (BREAKING / INDIA vs QATAR / LIVE)
-    - 2-4 bold HarfBuzz Malayalam/English words (bright yellow #FFD700 + white, heavy dark stroke/shadow)
+    - High-contrast dark studio backdrop + LARGER studio-framed real visual with bright rim-glow
+      (or clean branded spec card if None)
+    - Complementary high-contrast badge: Emerald Green (#00C853) for deals/savings, Bright Red (#E50914) for warnings/breaking
+    - ~20% larger bold HarfBuzz Malayalam/English hook (126px/112px, #FFD700 Yellow + White, thick stroke + deep shadow)
     - Enlarged mobile-readable accent pill (e.g. India vs Qatar price comparison)
     - Bottom-right corner kept 100% clear for YouTube duration timestamp
     - Zero tofu/missing glyphs enforced via Quality Gate.
@@ -1208,99 +1256,105 @@ def render_ctr_thumbnail(
     if clean_accent:
         qg.assert_no_missing_glyphs(clean_accent, label="thumbnail accent")
 
-    # 1. High-contrast dark radial backdrop
+    badge_fill, badge_txt_rgb, rim_rgb = _badge_palette(clean_badge)
+
+    # 1. High-contrast dark radial backdrop tuned to complementary rim color
     yy, xx = np.mgrid[0:h, 0:w]
-    glow_r = np.exp(-(((xx - w * 0.74) / 420.0) ** 2 + ((yy - h * 0.48) / 340.0) ** 2))
+    glow_r = np.exp(-(((xx - w * 0.75) / 430.0) ** 2 + ((yy - h * 0.46) / 340.0) ** 2))
     glow_l = np.exp(-(((xx - w * 0.16) / 340.0) ** 2 + ((yy - h * 0.22) / 260.0) ** 2))
     arr = np.zeros((h, w, 3), np.float32)
-    arr[:, :, 0] = 5 + 32 * glow_l + 18 * glow_r
-    arr[:, :, 1] = 10 + 18 * glow_l + 68 * glow_r
-    arr[:, :, 2] = 24 + 48 * glow_l + 128 * glow_r
+    arr[:, :, 0] = 5 + 24 * glow_l + rim_rgb[0] * 0.22 * glow_r
+    arr[:, :, 1] = 9 + 16 * glow_l + rim_rgb[1] * 0.22 * glow_r
+    arr[:, :, 2] = 22 + 44 * glow_l + rim_rgb[2] * 0.26 * glow_r
     canvas = Image.fromarray(arr.clip(0, 255).astype(np.uint8))
 
-    # 2. Right half: studio-framed real product visual (NEVER cropped) OR clean branded spec card fallback!
-    #    Keep bottom-right corner (x > 980, y > 580) 100% clear dark for YouTube timestamp!
+    # 2. Right half: LARGER studio-framed real product visual with bright rim-glow (NEVER cropped)
+    #    OR clean branded spec card fallback! Bottom-right corner (x > 1000, y > 595) kept clear for YouTube timestamp!
     if src_path is not None:
-        prod_zone = (610, 530)
+        prod_zone = (675, 575)
         studio_prod = compose_studio_product_card(
             src_path, prod_zone,
-            pad_ratio=0.10, corner_radius=0, accent_rgb=(56, 189, 248), transparent_bg=True,
+            pad_ratio=0.075, corner_radius=0, accent_rgb=rim_rgb, transparent_bg=True,
         )
         canvas = canvas.convert("RGBA")
-        canvas.alpha_composite(studio_prod, (w - prod_zone[0] - 26, 36))
+        canvas.alpha_composite(studio_prod, (w - prod_zone[0] - 12, 20))
         canvas = canvas.convert("RGB")
     else:
-        # Clean branded spec/comparison card fallback (NEVER a wrong or watermarked photo!)
-        card_box = (660, 54, w - 42, 548)
+        card_box = (662, 48, w - 34, 560)
         draw_fb = ImageDraw.Draw(canvas)
-        draw_fb.rounded_rectangle(card_box, radius=26, fill=(11, 24, 52), outline=(56, 189, 248), width=4)
+        draw_fb.rounded_rectangle(card_box, radius=26, fill=(10, 20, 44), outline=rim_rgb, width=4)
         spec_heading = _sanitize_overlay_text(fallback_spec_title or clean_badge)[:32]
-        draw_shaped_text(canvas, tp, spec_heading, card_box[0] + 32, card_box[1] + 74, 34, (254, 240, 138),
+        draw_shaped_text(canvas, tp, spec_heading, card_box[0] + 32, card_box[1] + 74, 36, (255, 215, 0),
                          max_width=(card_box[2] - card_box[0]) - 64, label="fallback spec title")
         draw_fb.line([(card_box[0] + 32, card_box[1] + 98), (card_box[2] - 32, card_box[1] + 98)],
-                     fill=(30, 58, 102), width=2)
+                     fill=rim_rgb, width=2)
         bullets = [_sanitize_overlay_text(b) for b in (fallback_specs or []) if _sanitize_overlay_text(b)][:3]
         if not bullets:
             bullets = [clean_accent or "VERIFIED TECH ANALYSIS", "OFFICIAL SPECS & PRICE CHECK", "MALAYALAM NEWSROOM"]
         by = card_box[1] + 132
         for b in bullets:
-            draw_fb.ellipse((card_box[0] + 34, by + 10, card_box[0] + 48, by + 24), fill=(56, 189, 248))
+            draw_fb.ellipse((card_box[0] + 34, by + 10, card_box[0] + 48, by + 24), fill=rim_rgb)
             by = int(draw_wrapped_text(canvas, tp, b, card_box[0] + 64, by, (card_box[2] - card_box[0]) - 96,
-                                       28, (241, 245, 249), max_lines=2, line_gap=8, label="fallback spec")) + 16
+                                       29, (248, 250, 252), max_lines=2, line_gap=8, label="fallback spec")) + 16
 
-    # Extra subtle left-side dark scrim so bold yellow/white text has maximum contrast on mobile feeds
+    # Strong left-side dark scrim so oversized yellow/white mobile text pops with maximum contrast
     scrim_arr = np.zeros((h, w, 4), np.uint8)
-    fade_x = np.clip(1.0 - np.linspace(0.0, 1.0, 700), 0.0, 1.0) ** 1.35
-    scrim_arr[:, :700, 0] = 4
-    scrim_arr[:, :700, 1] = 9
-    scrim_arr[:, :700, 2] = 22
-    scrim_arr[:, :700, 3] = (fade_x * 225).astype(np.uint8)[None, :]
+    fade_x = np.clip(1.0 - np.linspace(0.0, 1.0, 720), 0.0, 1.0) ** 1.3
+    scrim_arr[:, :720, 0] = 3
+    scrim_arr[:, :720, 1] = 7
+    scrim_arr[:, :720, 2] = 18
+    scrim_arr[:, :720, 3] = (fade_x * 238).astype(np.uint8)[None, :]
     canvas = Image.alpha_composite(canvas.convert("RGBA"), Image.fromarray(scrim_arr)).convert("RGB")
     draw = ImageDraw.Draw(canvas)
 
-    # Top thin broadcast accent line
-    draw.rectangle((0, 0, w, 6), fill=(220, 24, 42))
+    # Top thin broadcast accent line matching badge color
+    draw.rectangle((0, 0, w, 8), fill=badge_fill)
 
-    # 3. Crisp Red Badge (top-left)
-    badge_w = max(210, min(480, int(tp.width(clean_badge, 32)) + 64))
-    draw.rounded_rectangle((46, 38, 46 + badge_w, 102), radius=14, fill=(214, 20, 38))
-    draw_shaped_text(canvas, tp, clean_badge, 46 + badge_w / 2, 82, 32, (255, 255, 255),
+    # 3. High-Contrast Complementary Status Badge (Emerald Green for deals/savings, Bright Red for warnings/breaking)
+    badge_w = max(230, min(500, int(tp.width(clean_badge, 34)) + 68))
+    draw.rounded_rectangle((46, 36, 46 + badge_w, 104), radius=14, fill=badge_fill)
+    draw_shaped_text(canvas, tp, clean_badge, 46 + badge_w / 2, 83, 34, badge_txt_rgb,
                      max_width=badge_w - 32, align="center", label="thumbnail badge")
 
-    # 4. Split 2-4 high-impact bold words into 2 balanced punchy lines (Line 1 Bright Yellow, Line 2 Crisp White)
+    # 4. Mobile-First Oversized Hook Text (~20% larger: 126px / 112px, thick dark stroke + deep shadow)
     words = clean_text.split()
-    if len(words) <= 2:
-        lines = [words[0], words[1]] if len(words) == 2 else [clean_text]
+    if len(words) == 1:
+        lines = [clean_text]
+    elif len(words) == 2:
+        lines = [words[0], words[1]]
     elif len(words) == 3:
-        lines = [" ".join(words[:2]), words[2]] if len(words[0]) <= 4 else [words[0], " ".join(words[1:])]
+        lines = [" ".join(words[:2]), words[2]] if len(words[0]) <= 5 else [words[0], " ".join(words[1:])]
     else:
         lines = [" ".join(words[:2]), " ".join(words[2:])]
 
-    max_text_w = 620
-    y_cursor = 250 if len(lines) == 2 else 325
-    colors = [(255, 215, 0), (255, 255, 255)]  # Bright Yellow (#FFD700) + Crisp White
+    max_text_w = 625
+    y_cursor = 262 if len(lines) == 2 else 362
+    colors = [(255, 215, 0), (255, 255, 255)]  # Bright Yellow (#FFD700) + Pure White
     for idx, line in enumerate(lines):
+        base_sz = 132 if len(lines) == 1 else (126 if idx == 0 else 112)
         used_sz, _ = draw_stroked_text(
-            canvas, tp, line, 48, y_cursor, 104 if idx == 0 else 92,
-            colors[idx % len(colors)], stroke_px=8, max_width=max_text_w, min_size=52,
+            canvas, tp, line, 46, y_cursor, base_sz,
+            colors[idx % len(colors)], stroke_px=11, shadow_offset=(7, 10),
+            max_width=max_text_w, min_size=62,
             label=f"thumbnail line {idx + 1}",
         )
-        y_cursor += int(used_sz * 1.24) + 16
+        y_cursor += int(used_sz * 1.24) + 14
 
     # Enlarged mobile-readable accent pill (e.g. India vs Qatar price comparison) strictly on left half
     if clean_accent:
         pill_h = 68
-        pill_y = min(h - 166, max(y_cursor - 12, 498))
+        pill_y = min(h - 166, max(y_cursor - 6, 510))
         aw = max(360, min(620, int(tp.width(clean_accent, 36)) + 56))
-        draw.rounded_rectangle((48, pill_y, 48 + aw, pill_y + pill_h), radius=16,
-                               fill=(11, 78, 114), outline=(125, 211, 252), width=3)
-        draw_shaped_text(canvas, tp, clean_accent, 48 + aw / 2, pill_y + 47, 36, (254, 240, 138),
+        pill_bg = (6, 62, 34) if badge_fill == (0, 200, 83) else (11, 78, 114)
+        draw.rounded_rectangle((46, pill_y, 46 + aw, pill_y + pill_h), radius=16,
+                               fill=pill_bg, outline=rim_rgb, width=3)
+        draw_shaped_text(canvas, tp, clean_accent, 46 + aw / 2, pill_y + 47, 36, (255, 240, 138),
                          max_width=aw - 28, min_size=24, align="center", label="thumbnail accent")
 
     # 5. @technewtrendml brand mark strictly at bottom-left (bottom-right corner 100% CLEAR for YouTube timestamp!)
-    draw.rounded_rectangle((48, h - 78, 314, h - 28), radius=25,
-                           fill=(8, 18, 38), outline=(56, 189, 248), width=2)
-    draw_shaped_text(canvas, tp, "@technewtrendml", 181, h - 44, 24, (224, 242, 254),
+    draw.rounded_rectangle((46, h - 78, 312, h - 28), radius=25,
+                           fill=(8, 18, 38), outline=rim_rgb, width=2)
+    draw_shaped_text(canvas, tp, "@technewtrendml", 179, h - 44, 24, (224, 242, 254),
                      max_width=240, align="center", label="thumbnail handle")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)

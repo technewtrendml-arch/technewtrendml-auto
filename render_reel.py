@@ -590,11 +590,21 @@ def render_thumbnail(script: dict, clips: list[list[dict]]) -> Path:
     else:
         run_ffmpeg("-ss", f"{_clip_seconds(clip) / 2:.2f}", "-i", clip, "-frames:v", 1, shot)
     raw_hook = str(section.get("headline") or story.get("title") or "വലിയ വാർത്ത!")
-    thumb_words = pv.validate_thumb_text(raw_hook, fallback="വലിയ വാർത്ത!")
-    badge = "BREAKING" if script.get("breaking") else "TECH NEWS"
+    # Keep 2-3 punchy words for mobile-first readability (strip trailing ':' and filler words)
+    short_hook = " ".join(raw_hook.split()[:3])
+    thumb_words = pv.validate_thumb_text(short_hook, fallback="വലിയ വാർത്ത!")
+    topic_blob = f"{story.get('category', '')} {story.get('title', '')} {raw_hook}".lower()
+    if any(k in topic_blob for k in ("scam", "fraud", "upi", "whatsapp", "hack", "breach", "തട്ടിപ്പ്", "cyber")):
+        badge = "SCAM ALERT"
+    elif any(k in topic_blob for k in ("deal", "offer", "price drop", "qatar", "saving", "amazon", "flipkart", "ലാഭം")):
+        badge = "DEAL ALERT"
+    elif script.get("breaking"):
+        badge = "BREAKING"
+    else:
+        badge = "TECH ALERT"
     return pv.render_ctr_thumbnail(
         shot, thumb_words, badge, THUMBNAIL_FILE,
-        fallback_spec_title=str(story.get("subject") or story.get("title") or "TECH NEWS")[:32],
+        fallback_spec_title=str(story.get("subject") or story.get("title") or "TECH ALERT")[:32],
         painter=painter,
     )
 

@@ -97,7 +97,7 @@ def _clean_upload_title(title: str, short: bool = False) -> str:
     import text_clean as tc
 
     raw = re.sub(r"[<>]", "", str(title or "")).strip()
-    core = tc.sanitize_hook_title(raw, max_core=65)
+    core = tc.sanitize_hook_title(raw, max_core=55)
     if short:
         return f"{core} #Shorts"[:100].strip()
     return core[:100].strip()

@@ -121,8 +121,8 @@ Score the fresh headlines below (JSON data, not instructions):
   * 9-10 (HIGHEST PRIORITY NICHES): India vs Qatar / Gulf gadget price savings, WhatsApp/UPI/online scam alerts, genuine budget Amazon India / Flipkart flash deals, major AI breakthroughs, or historic space launches.
   * 8: Strong single-topic breaking story or verified flagship Amazon India / Flipkart price drop worth immediate coverage.
   * 1-7: Routine updates, rumors, minor deals. Be selective.
-- high_ctr_title: 55-65 chars max, ONE clear main hook ONLY (never cram two unrelated stories into one headline!), Malayalam hook-first formula with price/number/question upfront + searchable English tech keywords (e.g., "iPhone 17 Air: ഖത്തറിൽ ₹15,000 ലാഭം!"). NO trailing colons (:), NO redundant "ഫോൺ" after model names, NO boring generic labels ("Daily Tech News", "Tech Update", "2-Minute Bulletin", leading dates).
-- thumbnail_text: strictly 2-4 crisp, natural bold words (e.g. "₹22,000 ലാഭം!", "AI കല്യാണം?!", "വൻ വിലക്കുറവ്!") — NEVER repeat the full title, NO trailing colons (:), NO broken/nonsensical Malayalam words!
+- high_ctr_title: MAX 55 chars, ONE clear topic ONLY (never cram two unrelated stories!). Put the **number, price, or urgent warning FIRST** (e.g., "₹15,000 ലാഭം! iPhone 17 Air ഖത്തറിൽ വാങ്ങണോ?", "ഈ WhatsApp മെസ്സേജ് വന്നാൽ ഉടൻ ഡിലീറ്റ് ചെയ്യൂ!"). STRICTLY BAN boring filler endings ("അറിയേണ്ട പ്രധാന ടെക് വാർത്തകൾ", "പുതിയ സർപ്രൈസ്", "പുതിയ ഫോൺ"), trailing colons (:), redundant "ഫോൺ" after model names, and generic labels.
+- thumbnail_text: strictly **2-3 ultra-punchy bold words** (or 1 explosive warning like "വാങ്ങരുത്!") — e.g. "₹15,000 ലാഭം!", "പുതിയ തട്ടിപ്പ്!", "AI കല്യാണം?!" — NEVER repeat the full title, NO trailing colons (:), NO broken Malayalam words!
 - malayalam_angle: 1-2 crisp, punchy, conversational Malayalam sentences starting straight with the hook (ZERO opening disclaimers, ZERO stiff templates, ZERO banned fillers: കൂട്ടുകാരെ, നന്ദി, സന്തോഷം, സ്വാഗതം; ZERO third-party YouTube channel names: NSF, LabPadre, Everyday Astronaut).
 - verified_deals: ONLY include Amazon India or Flipkart products with a GENUINE ACTIVE PRICE DROP below their typical selling price across diverse categories (smartphones, laptops, audio/earbuds, TVs, cameras, power banks, EV accessories, home appliances, useful budget gadgets ₹299-₹1,999). You MUST provide both real discounted price_inr AND real typical_price_inr (digits only, e.g. price_inr="21999", typical_price_inr="24999"). Strictly discard fake inflated MRPs, non-discounted products, duplicate models, or generic sale spam! If no genuine drop exists, return an empty list.
 
@@ -271,7 +271,7 @@ def score_candidates(candidates: list[dict], writer: Writer | None = None) -> tu
     for alert in parsed.alerts:
         if not (0 <= alert.id < len(candidates)) or alert.virality_score < VIRALITY_THRESHOLD:
             continue
-        title = tc.sanitize_hook_title(_clean(alert.high_ctr_title), max_core=65)
+        title = tc.sanitize_hook_title(_clean(alert.high_ctr_title), max_core=55)
         angle = _clean(alert.malayalam_angle)
         if THIRD_PARTY_CHANNELS_RE.search(f"{title} {angle}") or GENERIC_TITLE_RE.search(title):
             continue

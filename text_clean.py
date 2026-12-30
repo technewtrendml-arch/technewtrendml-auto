@@ -45,12 +45,21 @@ def has_broken_malayalam(text: str) -> bool:
     return False
 
 
-def sanitize_hook_title(title: str, *, max_core: int = 65, suffix: str = "") -> str:
-    """Enforce a clean, single-topic, hook-first title (55-65 chars before @technewtrendml):
-    - Strips trailing colons (:), extra punctuation, and redundant 'ഫോൺ' after model names
+# Boring filler endings strictly banned from YouTube titles
+BANNED_TITLE_FILLER_RE = re.compile(
+    r"(?:അറിയേണ്ട\s+പ്രധാന\s+ടെക്\s+വാർത്തകൾ|പ്രധാന\s+ടെക്\s+വാർത്തകൾ|"
+    r"പുതിയ\s+സർപ്രൈസ്|പുതിയ\s+ഫോൺ|വിശദാംശങ്ങൾ\s+അറിയാം|"
+    r"സമ്പൂർണ്ണ\s+വിവരങ്ങൾ|അറിയേണ്ടതെല്ലാം|ഇവിടെ\s+അറിയാം)[!?.:\s]*$",
+    re.IGNORECASE,
+)
+
+
+def sanitize_hook_title(title: str, *, max_core: int = 55, suffix: str = "") -> str:
+    """Enforce a clean, single-topic, curiosity-driven hook-first title (max 55 chars before @technewtrendml):
+    - Strips trailing colons (:), extra punctuation, boring filler endings, and redundant 'ഫോൺ' after model names
     - Rejects/trims two unrelated stories crammed into one title via ' | ' or ' ; '
       (while preserving genuine 'A vs B' comparisons like 'India vs Qatar')
-    - Keeps concise mobile-friendly length.
+    - Keeps concise mobile-friendly length (<= max_core).
     """
     clean = sanitize_overlay_text(title)
     clean = MODEL_FILLER_PHONE_RE.sub(r"\1", clean)
@@ -65,6 +74,11 @@ def sanitize_hook_title(title: str, *, max_core: int = 65, suffix: str = "") -> 
             clean = parts[0]
     if " ; " in clean:
         clean = clean.split(" ; ", 1)[0].strip()
+
+    # Strip banned boring filler endings cleanly
+    stripped = BANNED_TITLE_FILLER_RE.sub("", clean).strip(" :-|,")
+    if len(stripped) >= 12:
+        clean = stripped
 
     clean = re.sub(r"\s*[:;|,\-–—]+\s*$", "", clean).strip()
     clean = re.sub(r"([!?])\1{2,}", r"\1", clean)
@@ -83,7 +97,10 @@ def sanitize_hook_title(title: str, *, max_core: int = 65, suffix: str = "") -> 
 
 
 def clean_thumb_text(text: str, fallback: str = "വലിയ മാറ്റം!") -> str:
-    """Enforce 2-4 crisp high-impact bold words for YouTube thumbnails (pure-stdlib, no HarfBuzz)."""
+    """Enforce 1-4 (ideally 2-3) crisp high-impact bold words for mobile thumbnails (pure-stdlib).
+    Allows explosive 1-word hooks like 'വാങ്ങരുത്!' (>= 5 chars with ! or ?) and 2-3 word hooks like
+    '₹15,000 ലാഭം!' or 'പുതിയ തട്ടിപ്പ്!' while rejecting trailing colons and broken Malayalam.
+    """
     clean = sanitize_overlay_text(text)
     clean = MODEL_FILLER_PHONE_RE.sub(r"\1", clean)
     # Preserve thousands commas inside numbers like ₹15,000 while stripping stray punctuation
@@ -97,8 +114,13 @@ def clean_thumb_text(text: str, fallback: str = "വലിയ മാറ്റം
     words = [w.strip(":;,-") for w in clean.split() if w.strip(":;,-")]
     if len(words) > 4:
         words = words[:4]
-    clean = " ".join(words) if len(words) >= 2 else fallback
+    if len(words) == 1 and len(words[0]) >= 5 and words[0][-1] in ("!", "?"):
+        clean = words[0]
+    elif len(words) >= 2:
+        clean = " ".join(words)
+    else:
+        clean = fallback
     clean = re.sub(r"\s*[:;,\-–—]+\s*$", "", clean).strip()
-    if has_broken_malayalam(clean) or len(clean.split()) < 2:
+    if has_broken_malayalam(clean) or (len(clean.split()) < 2 and not (len(clean) >= 5 and clean[-1] in ("!", "?"))):
         clean = fallback
     return clean
