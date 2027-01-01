@@ -1681,5 +1681,41 @@
     "platform": "youtube_short",
     "media_id": "yfkGE1ve2UA",
     "posted_at": "2026-12-31T16:25:59+00:00"
+  },
+  {
+    "url": "9to5mac.com/2026/12/31/every-15-inch-macbook-pro-with-a-touch-bar-is-now-obsolete",
+    "title": "Every 15-inch MacBook Pro with a Touch Bar is now obsolete",
+    "normalized_title": "15 bar every inch macbook obsolete pro touch",
+    "source": "9to5Mac",
+    "platform": "youtube",
+    "media_id": "0so-aZw5vFE",
+    "posted_at": "2027-01-01T01:38:54+00:00"
+  },
+  {
+    "url": "cnevpost.com/2027/01/01/nio-onvo-drops-60-kwh-option-l60-85-kwh-standard",
+    "title": "Nio Onvo drops 60-kWh option for L60 SUV, making 85-kWh battery standard across lineup",
+    "normalized_title": "60 85 across battery drops kwh l60 lineup making nio onvo option standard suv",
+    "source": "CnEVPost",
+    "platform": "youtube",
+    "media_id": "0so-aZw5vFE",
+    "posted_at": "2027-01-01T01:38:54+00:00"
+  },
+  {
+    "url": "techcrunch.com/2026/12/31/the-government-squeezes-in-one-more-startup-stake-before-2027",
+    "title": "The government squeezes in one more startup stake before 2027",
+    "normalized_title": "2027 before government more one squeezes stake startup",
+    "source": "TechCrunch",
+    "platform": "youtube",
+    "media_id": "0so-aZw5vFE",
+    "posted_at": "2027-01-01T01:38:54+00:00"
+  },
+  {
+    "url": "bleepingcomputer.com/news/security/virginia-declares-state-of-emergency-over-escalating-ai-cyberattacks",
+    "title": "Virginia declares state of emergency over escalating AI cyberattacks",
+    "normalized_title": "ai cyberattacks declares emergency escalating over state virginia",
+    "source": "BleepingComputer",
+    "platform": "youtube",
+    "media_id": "0so-aZw5vFE",
+    "posted_at": "2027-01-01T01:38:54+00:00"
   }
 ]
