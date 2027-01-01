@@ -65,6 +65,13 @@ Choose the 10 stories with the highest impact, the single biggest one first.
   tech = computers, AI, robots, apps. cyber = breaches and security
   alerts. science = space and scientific discoveries; medical news belongs here, and only when it
   is a clear, proven advance.
+- PROVEN TOP-PERFORMING TOPICS (RANK HIGHEST):
+  1. **AI / Hack / Scam Alerts** (WhatsApp/UPI scams, data breaches, major AI incidents & breakthroughs).
+  2. **Budget & Mid-Range Phone Buying Guides** (especially ₹15,000–₹35,000 smartphones & India vs Qatar price checks).
+  3. **Popular Android Leaks & Flagship News** (Samsung Galaxy, OnePlus, Xiaomi, Nothing, Pixel — when concrete and big).
+- DEPRIORITIZE / SKIP LOW-INTEREST NICHE STORIES: Do NOT waste slots on obsolete/old legacy hardware
+  (e.g., 2019 MacBook Pro updates or vintage-list notices), movie/entertainment tie-in apps (e.g., Star Wars App),
+  or obscure niche developer/enterprise stories that ordinary Kerala & Gulf viewers won't click.
 - Only confirmed events: launches, official announcements, breakthroughs, security alerts that
   concern many people, missions. A story that ordinary Malayalis in Kerala and the Gulf would tell
   a friend about ranks higher.
@@ -393,7 +400,10 @@ class Bulletin(BaseModel):
 
 
 def _clean(text: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[*_#`]", "", text)).strip()
+    import text_clean as tc
+
+    cleaned = re.sub(r"\s+", " ", re.sub(r"[*_#`]", "", text)).strip()
+    return tc.fix_malayalam_typos(cleaned)
 
 
 def _json_object(text: str) -> str:

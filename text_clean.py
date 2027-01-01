@@ -25,9 +25,49 @@ MODEL_FILLER_PHONE_RE = re.compile(
 )
 
 
+# Strict Malayalam spell-normalization map (longest forms first) so LLM typos never reach thumbnails/titles
+MALAYALAM_TYPO_MAP: tuple[tuple[str, str], ...] = (
+    ("ക്വാട്ടറിലെ", "ഖത്തറിലെ"),
+    ("ക്വാട്ടറിൽ", "ഖത്തറിൽ"),
+    ("ക്വാട്ടർ", "ഖത്തർ"),
+    ("ക്വാത്തറിലെ", "ഖത്തറിലെ"),
+    ("ക്വാത്തറിൽ", "ഖത്തറിൽ"),
+    ("ക്വാത്തർ", "ഖത്തർ"),
+    ("ഖാട്ടറിൽ", "ഖത്തറിൽ"),
+    ("ഖാട്ടർ", "ഖത്തർ"),
+    ("ഖത്തരിലെ", "ഖത്തറിലെ"),
+    ("ഖത്തരിൽ", "ഖത്തറിൽ"),
+    ("കത്തറിൽ", "ഖത്തറിൽ"),
+    ("യു.പി.ഐ", "യുപിഐ"),
+    ("ഗാഡ്ജെറ്റ്", "ഗാഡ്ജറ്റ്"),
+    ("സ്മാർട്ഫോൺ", "സ്മാർട്ട്ഫോൺ"),
+    ("സാംസംഗ്", "സാംസങ്"),
+)
+_MALAYALAM_TYPO_RE = re.compile("|".join(re.escape(src) for src, _ in MALAYALAM_TYPO_MAP))
+_MALAYALAM_TYPO_LOOKUP = dict(MALAYALAM_TYPO_MAP)
+
+# Low-interest niche/legacy topics (0-2 views in 48h analytics) to deprioritize/skip
+LOW_INTEREST_NICHE_RE = re.compile(
+    r"\b(?:201[0-9]|202[0-1])\s+(?:macbook|imac|ipad|iphone|laptop|mac\s*pro)\b|"
+    r"\b(?:star\s+wars\s+app|disney\+?\s+app|theme\s+park\s+app|movie\s+tie-?in\s+app|"
+    r"vintage\s+(?:apple|mac|pc)|obsolete\s+list|retro\s+mod)\b",
+    re.IGNORECASE,
+)
+
+
+def fix_malayalam_typos(text: str) -> str:
+    """Auto-correct common Malayalam spelling typos before rendering thumbnails, titles, or scripts."""
+    if not text:
+        return text
+    out = _MALAYALAM_TYPO_RE.sub(lambda m: _MALAYALAM_TYPO_LOOKUP[m.group(0)], text)
+    out = re.sub(r"വാട്സാപ്(?!പ്)", "വാട്സാപ്പ്", out)
+    out = re.sub(r"ലാപ്ടോപ്(?!പ്)", "ലാപ്ടോപ്പ്", out)
+    return out
+
+
 def sanitize_overlay_text(text: str) -> str:
-    """Strip unsupported emojis and normalize math symbols so NotoSans/Malayalam never emit tofu □."""
-    clean = " ".join(str(text or "").split()).strip()
+    """Strip unsupported emojis, fix Malayalam typos, and normalize math symbols so NotoSans never emits tofu □."""
+    clean = fix_malayalam_typos(" ".join(str(text or "").split()).strip())
     for src, dst in (("≈", "~"), ("→", "->"), ("←", "<-"), ("✓", "+"), ("✔", "+"), ("✗", "-"), ("✘", "-")):
         clean = clean.replace(src, dst)
     clean = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf]", "", clean)

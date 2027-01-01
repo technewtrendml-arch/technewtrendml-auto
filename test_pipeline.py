@@ -2238,6 +2238,20 @@ class Pronunciation(unittest.TestCase):
         self.assertEqual(pv._badge_palette("SCAM ALERT")[0], (229, 9, 20))
         self.assertEqual(pv._badge_palette("BREAKING")[0], (229, 9, 20))
 
+        # Malayalam spell-normalization auto-fixes common LLM typos before thumbnails/titles/scripts render
+        self.assertEqual(pv.validate_thumb_text("ക്വാട്ടറിൽ വാങ്ങണോ?"), "ഖത്തറിൽ വാങ്ങണോ?")
+        self.assertEqual(
+            pv.sanitize_hook_title("₹15,000 ലാഭം! iPhone 17 Air ക്വാട്ടറിൽ വാങ്ങണോ?"),
+            "₹15,000 ലാഭം! iPhone 17 Air ഖത്തറിൽ വാങ്ങണോ?",
+        )
+        self.assertEqual(generate_script._clean("ക്വാട്ടർ വിലയും വാട്സാപ് തട്ടിപ്പും"), "ഖത്തർ വിലയും വാട്സാപ്പ് തട്ടിപ്പും")
+        # Low-interest niche/legacy filter catches 2019 MacBook Pro & Star Wars App while keeping top performers
+        import text_clean as tc
+        self.assertTrue(bool(tc.LOW_INTEREST_NICHE_RE.search("Apple adds 2019 MacBook Pro to vintage list")))
+        self.assertTrue(bool(tc.LOW_INTEREST_NICHE_RE.search("Official Star Wars App gets minor update")))
+        self.assertFalse(bool(tc.LOW_INTEREST_NICHE_RE.search("Best ₹30,000 budget Android phone buying guide 2027")))
+        self.assertFalse(bool(tc.LOW_INTEREST_NICHE_RE.search("Urgent WhatsApp AI scam alert in India")))
+
         # Banned boring filler endings stripped & max 55 chars enforced
         self.assertEqual(
             pv.sanitize_hook_title("₹15,000 ലാഭം! iPhone 17 Air അറിയേണ്ട പ്രധാന ടെക് വാർത്തകൾ"),
